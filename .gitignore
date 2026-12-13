@@ -4,3 +4,10 @@ __pycache__/
 data/
 *.pt
 .pytest_cache/
+app/model/
+app/vendor/*.wasm
+app/vendor/*.mjs
+dist/
+node_modules/
+app/sample/demo.mp4
+app/tests/harness.html

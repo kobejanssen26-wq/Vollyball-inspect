@@ -164,7 +164,9 @@ export function estimateAuto(feet, heads, widths, W, Hpx, fovDeg, personH, group
   const G = keep.map((i) => (groups ? groups[i] : i));
   if (F.length < 40) throw new AutoCalError(`Te weinig bruikbare spelers (${F.length}) voor automatische kalibratie. Gebruik een video waarop spelers duidelijk en geheel zichtbaar zijn.`);
   const ys = F.map((p) => p[1]);
-  if (Math.max(...ys) - Math.min(...ys) < 0.06 * Hpx) throw new AutoCalError('De spelers staan allemaal op ongeveer dezelfde diepte in beeld; de camerahoek is daardoor niet te schatten.');
+  const depthSpread = Math.max(...ys) - Math.min(...ys);
+  if (depthSpread < 0.02 * Hpx) throw new AutoCalError('De spelers staan allemaal op ongeveer dezelfde diepte in beeld; de camerahoek is daardoor niet te schatten.');
+  const narrow = depthSpread < 0.06 * Hpx;       // weinig diepte-informatie: hoogte en kanteling zijn dan grotendeels aangenomen
   const f = Math.max(W, Hpx) / 2 / Math.tan((fovDeg * RAD) / 2);
   const cx = W / 2, cy = Hpx / 2;
   const { theta, h: hCam } = fitPose(F, Hd, f, cx, cy, personH);
@@ -194,6 +196,11 @@ export function estimateAuto(feet, heads, widths, W, Hpx, fovDeg, personH, group
   if (tiltStd !== null) {
     confidence = tiltStd < 2.0 && hRelStd < 0.12 ? 'hoog' : tiltStd < 5.0 && hRelStd < 0.30 ? 'middel' : 'laag';
     if (confidence === 'laag') warnings.push(`Onzekere camerahoek (spreiding kanteling ±${tiltStd.toFixed(0)}°, hoogte ±${(100 * hRelStd).toFixed(0)}%): de afstanden in het bovenaanzicht kunnen sterk afwijken.`);
+  }
+
+  if (narrow) {
+    confidence = 'laag';
+    warnings.push('De spelers staan op bijna dezelfde diepte in beeld: de camerahoek is nauwelijks uit het beeld af te leiden. Camerahoogte en kanteling zijn grotendeels aangenomen, dus afstanden in de diepte kunnen sterk afwijken.');
   }
 
   const Hg = groundHomography(f, cx, cy, theta, hCam);

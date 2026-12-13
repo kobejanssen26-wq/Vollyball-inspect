@@ -53,3 +53,16 @@ test('weigert slechte data (alles op dezelfde diepte, te weinig punten)', () => 
   assert.throws(() => estimateAuto(feet, heads, feet.map(() => 50), 1920, 1080, 70, 1.78), AutoCalError);
   assert.throws(() => estimateAuto(feet.slice(0, 10), heads.slice(0, 10), feet.slice(0, 10).map(() => 50), 1920, 1080, 70, 1.78), AutoCalError);
 });
+
+test('weinig diepte-informatie: wel een schatting, maar met lage zekerheid en een uitleg', () => {
+  const c = cases[0];
+  const ys = c.feet.map((p) => p[1]).sort((a, b) => a - b), med = ys[Math.floor(ys.length / 2)];
+  const idx = c.feet.map((p, i) => i).filter((i) => Math.abs(c.feet[i][1] - med) < 0.028 * c.H);
+  assert.ok(idx.length >= 40, `te weinig punten in de band (${idx.length})`);
+  const pick = (a) => idx.map((i) => a[i]);
+  const spread = Math.max(...pick(c.feet).map((p) => p[1])) - Math.min(...pick(c.feet).map((p) => p[1]));
+  assert.ok(spread > 0.02 * c.H && spread < 0.06 * c.H, `spreiding ${spread}`);
+  const { diag } = estimateAuto(pick(c.feet), pick(c.heads), pick(c.widths), c.W, c.H, c.fov, c.person_h, pick(c.groups), 0, 6);
+  assert.equal(diag.confidence, 'laag');
+  assert.ok(diag.warnings.some((w) => w.includes('bijna dezelfde diepte')));
+});

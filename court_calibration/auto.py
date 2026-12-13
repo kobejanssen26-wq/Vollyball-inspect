@@ -124,8 +124,10 @@ def estimate_auto(feet: np.ndarray, heads: np.ndarray, widths: np.ndarray, W: in
     groups = groups[ok] if groups is not None else np.arange(len(feet))
     if len(feet) < 40:
         raise AutoCalError(f"Te weinig bruikbare spelers ({len(feet)}) voor automatische kalibratie. Gebruik een video waarop spelers duidelijk en geheel zichtbaar zijn.")
-    if np.ptp(feet[:, 1]) < 0.06 * H:
+    depth_spread = float(np.ptp(feet[:, 1]))
+    if depth_spread < 0.02 * H:
         raise AutoCalError("De spelers staan allemaal op ongeveer dezelfde diepte in beeld; de camerahoek is daardoor niet te schatten.")
+    narrow = depth_spread < 0.06 * H      # weinig diepte-informatie: hoogte en kanteling zijn dan grotendeels aangenomen
     f = max(W, H) / 2.0 / np.tan(np.radians(fov_deg) / 2.0)
     cx, cy = W / 2.0, H / 2.0
     theta, h_cam, cost = fit_pose(feet, heads, f, cx, cy, person_h)
@@ -159,6 +161,10 @@ def estimate_auto(feet: np.ndarray, heads: np.ndarray, widths: np.ndarray, W: in
         confidence = "hoog" if tilt_std < 2.0 and h_rel_std < 0.12 else "middel" if tilt_std < 5.0 and h_rel_std < 0.30 else "laag"
         if confidence == "laag":
             warnings.append(f"Onzekere camerahoek (spreiding kanteling ±{tilt_std:.0f}°, hoogte ±{100 * h_rel_std:.0f}%): de afstanden in het bovenaanzicht kunnen sterk afwijken.")
+
+    if narrow:
+        confidence = "laag"
+        warnings.append("De spelers staan op bijna dezelfde diepte in beeld: de camerahoek is nauwelijks uit het beeld af te leiden. Camerahoogte en kanteling zijn grotendeels aangenomen, dus afstanden in de diepte kunnen sterk afwijken.")
 
     Hg = ground_homography(f, cx, cy, theta, h_cam)
     P = np.c_[feet, np.ones(len(feet))] @ Hg.T

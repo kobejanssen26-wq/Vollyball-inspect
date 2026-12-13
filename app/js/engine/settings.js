@@ -31,7 +31,7 @@ export const SCHEMA = [
   { name: 'maxPlayersPerTeam', type: 'int', def: 6, group: 'Filter', label: 'Maximaal aantal spelers per team (info)', help: 'Alleen gebruikt voor waarschuwingen.', min: 1, max: 12, post: true },
 
   // --- Teams ---
-  { name: 'teamColors', type: 'list', def: ['#2f6bff', '#ff3b3b'], group: 'Teams', label: 'Weergavekleuren team A / B', help: 'Alleen voor de weergave.', post: true },
+  { name: 'teamColors', type: 'list', def: ['#338ced', '#e76624'], group: 'Teams', label: 'Weergavekleuren team A / B', help: 'Alleen voor de weergave.', post: true },
   { name: 'teamNames', type: 'list', def: ['Team A', 'Team B'], group: 'Teams', label: 'Teamnamen', help: '', post: true },
   { name: 'teamShirtColors', type: 'list', def: [], group: 'Teams', label: 'Vaste shirtkleuren team A / B (optioneel)', help: "Leeg = automatisch twee kleurgroepen zoeken (k-means). Bijvoorbeeld ['#203060', '#ffffff'].", post: true },
 

@@ -105,7 +105,8 @@ const iouDistance = (A, B) => A.map((a) => B.map((b) => 1 - iou(a.tlbr(), b.tlbr
 const fuseScore = (cost, dets) => cost.map((r) => r.map((c, j) => 1 - (1 - c) * dets[j].score));
 
 class STrack {
-  constructor(tlbr, score) {
+  constructor(tlbr, score, detIdx = -1) {
+    this.detIdx = detIdx;
     const w = tlbr[2] - tlbr[0], h = tlbr[3] - tlbr[1];
     this.measure = [tlbr[0] + w / 2, tlbr[1] + h / 2, w / Math.max(h, 1e-6), h];
     this.score = score; this.mean = null; this.cov = null; this.state = NEW; this.isActivated = false; this.trackId = 0; this.frameId = 0; this.startFrame = 0; this.len = 0;
@@ -120,12 +121,12 @@ class STrack {
   }
   reActivate(kf, nt, frameId) {
     const s = kf.update(this.mean, this.cov, nt.measure); this.mean = s.mean; this.cov = s.cov;
-    this.len = 0; this.state = TRACKED; this.isActivated = true; this.frameId = frameId; this.score = nt.score;
+    this.len = 0; this.state = TRACKED; this.isActivated = true; this.frameId = frameId; this.score = nt.score; this.detIdx = nt.detIdx;
   }
   update(kf, nt, frameId) {
     this.frameId = frameId; this.len++;
     const s = kf.update(this.mean, this.cov, nt.measure); this.mean = s.mean; this.cov = s.cov;
-    this.state = TRACKED; this.isActivated = true; this.score = nt.score;
+    this.state = TRACKED; this.isActivated = true; this.score = nt.score; this.detIdx = nt.detIdx;
   }
   predict(kf) { if (this.state !== TRACKED) this.mean[7] = 0; const s = kf.predict(this.mean, this.cov); this.mean = s.mean; this.cov = s.cov; }
 }
@@ -143,11 +144,11 @@ export class ByteTracker {
     this.nextId = () => ++this._id;
   }
 
-  /** dets: [{x1,y1,x2,y2,conf}] → [{id, x1,y1,x2,y2, conf}] voor tracks die in deze stap een detectie kregen. */
+  /** dets: [{x1,y1,x2,y2,conf}] → [{id, x1,y1,x2,y2, conf, det}] voor tracks die in deze stap een detectie kregen (det = index in dets). */
   update(dets) {
     this.frameId++;
     const f = this.frameId, kf = this.kf;
-    const all = dets.map((d) => new STrack([d.x1, d.y1, d.x2, d.y2], d.conf));
+    const all = dets.map((d, i) => new STrack([d.x1, d.y1, d.x2, d.y2], d.conf, i));
     const hi = all.filter((t) => t.score >= this.high), lo = all.filter((t) => t.score > this.low && t.score < this.high);
     const activated = [], refind = [], lost = [], removed = [];
 
@@ -187,7 +188,7 @@ export class ByteTracker {
     [this.tracked, this.lost] = removeDuplicates(this.tracked, this.lost);
     this.removed.push(...removed); if (this.removed.length > 1000) this.removed = this.removed.slice(-999);
 
-    return this.tracked.filter((t) => t.isActivated).map((t) => { const b = t.tlbr(); return { id: t.trackId, x1: b[0], y1: b[1], x2: b[2], y2: b[3], conf: t.score }; });
+    return this.tracked.filter((t) => t.isActivated).map((t) => { const b = t.tlbr(); return { id: t.trackId, x1: b[0], y1: b[1], x2: b[2], y2: b[3], conf: t.score, det: t.detIdx }; });
   }
 }
 

@@ -104,7 +104,7 @@ function calWarnings(cal) {
 export function buildResult(raw, settings, preset = null) {
   const s = normalizeSettings(settings);
   const W = raw.video.width, H = raw.video.height;
-  const crop = s.crop && s.crop.length === 4 ? s.crop : null;
+  const crop = s.crop && s.crop.length === 4 ? s.crop : (raw.crop && raw.crop.length === 4 ? raw.crop : null);
   const warnings = [];
   const framesRaw = raw.frames;
   const nF = framesRaw.length;
@@ -236,8 +236,8 @@ export function buildResult(raw, settings, preset = null) {
     avg_confidence: nPl ? Math.round((confSum / nPl) * 1000) / 1000 : 0,
     ball_detection: null, actions: null,
   };
-  if (maxSim && tracksOut.length > 1.8 * maxSim) warnings.push(`${tracksOut.length} track-ID's voor maximaal ${maxSim} gelijktijdige spelers: de tracking is waarschijnlijk gefragmenteerd (ID-wisselingen).`);
-  if (s.maxPlayersPerTeam && Math.max(perTeam[0], perTeam[1]) > 2 * s.maxPlayersPerTeam) warnings.push('Veel meer spelers per team dan verwacht: waarschijnlijk publiek/reserves of fragmentatie.');
+  if (maxSim && tracksOut.length > 1.8 * maxSim) warnings.push(`Er zijn ${tracksOut.length} nummers uitgedeeld voor maximaal ${maxSim} spelers tegelijk. De AI raakt spelers dus regelmatig kwijt en geeft ze later een nieuw nummer.`);
+  if (s.maxPlayersPerTeam && Math.max(perTeam[0], perTeam[1]) > 2 * s.maxPlayersPerTeam) warnings.push('Er zijn veel meer nummers per team dan spelers op het veld horen te staan: waarschijnlijk publiek, reserves of kwijtgeraakte spelers.');
   if (nPl && unreliable / nPl > 0.3) warnings.push(`${stats.unreliable_position_pct}% van de posities is onbetrouwbaar (voeten buiten beeld of geen kalibratie) en wordt niet getoond.`);
   if (!tracksOut.length) warnings.push('Geen spelers gevonden. Controleer uitsnede, kalibratie en confidence-instellingen.');
   if (tracksOut.filter((t) => t.team_confidence < 0.15).length > 0.3 * Math.max(1, tracksOut.length)) warnings.push('Teamindeling is onzeker voor veel spelers (shirtkleuren lijken op elkaar). Stel vaste shirtkleuren in.');

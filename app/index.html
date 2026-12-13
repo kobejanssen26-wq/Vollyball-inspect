@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Volleybal analyzer</title>
+<meta name="claude:search" content="Volleybal analyzer zet een video van een volleybalwedstrijd om in een bewegend bovenaanzicht van het veld. Je kiest een video op je eigen toestel, de spelers worden herkend en gevolgd, en je ziet ze als stippen of figuurtjes op een veld van 18 bij 9 meter naast de video. Donkere tactiekbord-look met 2D- en 3D-weergave, warmtekaart, spelerstatistieken en een tijdbalk. Ook te vinden als tactiekbord, spelersanalyse of sporttracking.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700;800&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="videoHost" aria-hidden="true"></div>
+<div id="app">
+
+  <!-- START -->
+  <section id="v-home" class="view">
+    <div class="home-wrap">
+      <div class="brand"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="24" height="16" rx="2"/><path d="M14 6v16"/><circle cx="8.5" cy="14" r="2" fill="#338ced" stroke="none"/><circle cx="19.5" cy="12" r="2" fill="#e76624" stroke="none"/></svg>Volleybal analyzer</div>
+      <div class="hero" aria-label="Voorbeeld van het bovenaanzicht"><canvas id="heroCanvas"></canvas><span class="chip badge">Voorbeeld uit een echte analyse</span></div>
+      <div class="stack">
+        <h1 class="display hero-title">Je wedstrijd<br>van bovenaf</h1>
+        <p class="lead">Kies een video van een volleybalwedstrijd. De spelers worden herkend en gevolgd en verschijnen als bewegend bovenaanzicht op een veld van 18 × 9 meter, naast je eigen video. Een veld aanklikken is niet nodig.</p>
+      </div>
+      <div class="stack">
+        <div id="homeError" class="errbox" role="alert" hidden></div>
+        <button class="btn primary" id="pickBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7a2 2 0 012-2h8a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><path d="M16 10l5-3v10l-5-3"/></svg>Kies een video</button>
+        <input id="fileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" class="sr" aria-label="Kies een videobestand">
+        <button class="btn" id="demoBtn" type="button">Bekijk de voorbeeldanalyse</button>
+        <div class="row"><span class="chip" id="engineChip"><span class="spinner"></span>AI-model laden</span></div>
+      </div>
+      <details class="tips">
+        <summary>Zo filmt u het best</summary>
+        <ul>
+          <li>Film vanaf een hoog en stabiel punt, bij voorkeur op de tribune of een stoel, zodat het hele veld in beeld is.</li>
+          <li>Houd het veld zoveel mogelijk in beeld en film liever iets te breed dan te dichtbij.</li>
+          <li>Spelers moeten van top tot teen zichtbaar zijn. Hoe groter ze in beeld staan, hoe beter de herkenning.</li>
+          <li>Verschillende shirtkleuren per team maken de teamindeling betrouwbaarder.</li>
+        </ul>
+      </details>
+      <p class="privacy"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none;margin-top:2px"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg><span>Je video blijft op dit toestel. Alle berekeningen gebeuren in je browser en er wordt niets geüpload.</span></p>
+    </div>
+  </section>
+
+  <!-- VOORBEREIDEN -->
+  <section id="v-prepare" class="view" hidden>
+    <div class="bar"><button class="icon-btn" id="prepBack" type="button" aria-label="Terug"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Video voorbereiden</h2></div>
+    <div class="scroll">
+      <div class="prep-grid">
+        <div class="stack">
+          <div class="cropbox" id="cropBox"><canvas id="cropCanvas"></canvas><div class="crop-rect" id="cropRect"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i></div></div>
+          <p class="hint" id="prepInfo"></p>
+        </div>
+        <div class="opt">
+          <span class="label">Welk deel van het beeld analyseren?</span>
+          <div class="row" id="cropPresets">
+            <button class="btn small" type="button" data-crop="full">Hele beeld</button>
+            <button class="btn small" type="button" data-crop="top">Bovenste helft</button>
+            <button class="btn small" type="button" data-crop="mid">Midden</button>
+            <button class="btn small" type="button" data-crop="bottom">Onderste helft</button>
+          </div>
+          <p class="hint">Sleep het kader om alleen het veld te kiezen, bijvoorbeeld bij een montage met meerdere beelden of een schermopname.</p>
+        </div>
+        <div class="opt">
+          <span class="label">Kwaliteit</span>
+          <div class="seg" id="qualitySeg" role="group" aria-label="Kwaliteit">
+            <button type="button" data-q="fast" aria-pressed="false">Snel</button>
+            <button type="button" data-q="normal" aria-pressed="true">Normaal</button>
+            <button type="button" data-q="best" aria-pressed="false">Nauwkeurig</button>
+          </div>
+          <p class="est" id="qualityEst">Tijd wordt ingeschat…</p>
+        </div>
+        <div class="opt">
+          <span class="label">Hoeveel van de video?</span>
+          <div class="seg compact" id="lengthSeg" role="group" aria-label="Lengte">
+            <button type="button" data-len="0" aria-pressed="true">Alles</button>
+            <button type="button" data-len="30" aria-pressed="false">30 s</button>
+            <button type="button" data-len="60" aria-pressed="false">60 s</button>
+            <button type="button" data-len="120" aria-pressed="false">2 min</button>
+          </div>
+        </div>
+        <div id="prepError" class="errbox" hidden></div>
+      </div>
+      <div class="sticky-cta"><button class="btn primary" id="startBtn" type="button">Start analyse</button></div>
+    </div>
+  </section>
+
+  <!-- ANALYSEREN -->
+  <section id="v-analyze" class="view" hidden>
+    <div class="bar"><h2>Analyseren</h2></div>
+    <div class="scroll">
+      <div class="an-wrap">
+        <div class="an-preview"><canvas id="anCanvas"></canvas></div>
+        <div class="progress" role="progressbar" aria-label="Voortgang" aria-valuemin="0" aria-valuemax="100"><i id="anBar"></i></div>
+        <div class="kv">
+          <div><b id="anFrame">0</b><span id="anTotalLbl">beelden</span></div>
+          <div><b id="anEta">–</b><span>nog te gaan</span></div>
+          <div><b id="anPlayers">0</b><span>spelers in beeld</span></div>
+        </div>
+        <p class="hint" id="anHint">De video wordt beeld voor beeld bekeken. Houd dit scherm open totdat de analyse klaar is.</p>
+        <div class="row"><button class="btn" id="anStop" type="button">Stoppen en bekijken</button><button class="btn ghost" id="anCancel" type="button">Annuleren</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTAAT -->
+  <section id="v-result" class="view" hidden>
+    <div class="bar">
+      <button class="icon-btn" id="resBack" type="button" aria-label="Nieuwe video"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2 id="resTitle">Resultaat</h2>
+      <button class="icon-btn" id="resSettings" type="button" aria-label="Instellingen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg></button>
+    </div>
+
+    <div class="pane on" id="pane-field">
+      <div class="res-main">
+        <div class="stage-video" id="stageVideo"><canvas id="videoCanvas"></canvas>
+          <div class="overlay-tr"><button class="pill-btn" id="boxToggle" type="button" aria-pressed="true">Vakjes</button></div>
+        </div>
+        <div class="stage-court" id="stageCourt"><canvas id="courtCanvas"></canvas>
+          <div class="overlay-tl"><div class="seg compact" id="modeSeg" role="group" aria-label="Weergave"><button type="button" data-mode="2d" aria-pressed="true">2D</button><button type="button" data-mode="3d" aria-pressed="false">3D</button></div></div>
+          <div class="overlay-tr"><button class="cal-badge" id="calBadge" type="button"><i></i><span id="calBadgeTxt">Geschat veld</span></button></div>
+          <div class="overlay-bl"><button class="pill-btn" id="trailToggle" type="button" aria-pressed="false">Sporen</button><button class="pill-btn" id="hullToggle" type="button" aria-pressed="false">Teamvorm</button><button class="pill-btn" id="focusToggle" type="button" aria-pressed="false">Alleen veld</button></div>
+        </div>
+        <div class="transport">
+          <button class="play" id="playBtn" type="button" aria-label="Afspelen"></button>
+          <div class="scrub"><canvas id="sparkCanvas"></canvas><input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Tijd in de video"></div>
+          <div class="time"><b id="timeNow">0:00.0</b><button class="chip btn-like" id="speedBtn" type="button" style="min-height:24px;padding:0 8px;font-size:12px">1×</button></div>
+        </div>
+        <div class="strip" id="strip" aria-label="Spelers"></div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-stats">
+      <div class="scroll">
+        <div class="section"><h3>Overzicht</h3><div class="tiles" id="statTiles"></div><p class="hint">De AI geeft elke herkende persoon een nummer. Raakt ze iemand even kwijt, bijvoorbeeld achter een ander, dan kan die later onder een nieuw nummer terugkomen. Daarom zijn er meer nummers dan spelers.</p></div>
+        <div class="section">
+          <h3>Warmtekaart</h3>
+          <div class="field"><label for="heatSubject">Wie tonen</label><select id="heatSubject"></select></div>
+          <div class="heat-box"><canvas id="heatCanvas"></canvas></div>
+          <div class="ramp"><span>weinig</span><canvas id="heatRamp"></canvas><span>veel tijd</span></div>
+          <p class="hint" id="heatInfo"></p>
+        </div>
+        <div class="section">
+          <h3>Per nummer</h3>
+          <div class="tbl-wrap"><table class="tbl" id="playerTable"></table></div>
+          <p class="hint">Afstand en snelheid zijn indicatief: de plek van verre spelers schommelt een halve meter en alles hangt af van de geschatte veldschaal. De cijfers gelden per nummer.</p>
+          <div class="row"><button class="btn small" id="copyStats" type="button">Kopieer als tekst</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-quality">
+      <div class="scroll">
+        <div class="section"><h3>Veldschatting</h3><div id="calSummary" class="stack"></div></div>
+        <div class="section">
+          <h3>Veld bijstellen</h3>
+          <p class="hint">Klopt het veld niet met wat je ziet? Draai, spiegel of verschuif het veld. De spelers blijven waar ze staan, het veld beweegt mee.</p>
+          <div class="adjust">
+            <button class="btn small" type="button" data-adj="rotL">Draai linksom</button>
+            <button class="btn small" type="button" data-adj="rotR">Draai rechtsom</button>
+            <button class="btn small" type="button" data-adj="flipX">Teams omwisselen</button>
+            <button class="btn small" type="button" data-adj="flipY">Voor en achter omwisselen</button>
+          </div>
+          <div class="dpad" aria-label="Veld verschuiven">
+            <span></span><button class="btn" type="button" data-adj="up" aria-label="Veld omhoog">↑</button><span></span>
+            <button class="btn" type="button" data-adj="left" aria-label="Veld naar links">←</button><button class="btn c" type="button" data-adj="reset" aria-label="Herstel" style="font-size:12px">Herstel</button><button class="btn" type="button" data-adj="right" aria-label="Veld naar rechts">→</button>
+            <span></span><button class="btn" type="button" data-adj="down" aria-label="Veld omlaag">↓</button><span></span>
+          </div>
+          <div class="field"><label for="adjScale">Schaal van het veld: <span id="adjScaleVal">100%</span></label><input id="adjScale" type="range" min="0.6" max="1.6" step="0.01" value="1"></div>
+        </div>
+        <div class="section"><h3>Meldingen</h3><div id="warnList" class="stack"></div></div>
+        <div class="section"><h3>Analyse</h3><dl class="kvlist" id="procList"></dl><div class="row"><button class="btn small" id="reanalyze" type="button">Opnieuw analyseren</button></div></div>
+      </div>
+    </div>
+
+    <nav class="tabbar" role="tablist" aria-label="Onderdelen">
+      <button type="button" role="tab" data-tab="field" aria-selected="true"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M12 6v12"/></svg>Veld</button>
+      <button type="button" role="tab" data-tab="stats" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Spelers</button>
+      <button type="button" role="tab" data-tab="quality" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5L16 9.5"/></svg>Betrouwbaarheid</button>
+    </nav>
+  </section>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="sheet" id="sheet" aria-hidden="true" aria-labelledby="sheetTitle">
+  <header><h2 id="sheetTitle">Instellingen</h2><button class="icon-btn" id="sheetClose" type="button" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>
+  <div class="body" id="sheetBody"></div>
+</aside>
+<div class="toast" id="toast" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
