@@ -27,7 +27,7 @@ const ctx = await browser.newContext(wide ? { viewport: { width: 1280, height: 7
 const page = await ctx.newPage();
 const problems = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) { const t = m.text(); if (!/fonts\.g|ERR_|Failed to load resource/.test(t)) problems.push(`[${m.type()}] ${t.slice(0, 300)}`); } });
-page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message}`));
+page.on('pageerror', (e) => problems.push(`[pageerror] ${e.message} @ ${String(e.stack || '').split('\n').slice(1, 4).join(' | ')}`));
 await page.route(`${ORIGIN}/**`, async (route) => {
   const u = new URL(route.request().url());
   if (/fonts\.(googleapis|gstatic)/.test(u.host)) return route.abort();
@@ -129,7 +129,7 @@ if (has('analyze')) {
   await shot('21_voorbereiden_gekozen');
   await page.click('#startBtn');
   await page.waitForSelector('#v-analyze:not([hidden])');
-  await page.waitForFunction(() => Number(document.getElementById('anFrame').innerText) >= 6, null, { timeout: 180000 });
+  await page.waitForFunction(() => Number(document.getElementById('anFrame').innerText) >= 6 && !/proef/.test(document.getElementById('anTotalLbl').innerText), null, { timeout: 180000 });
   await shot('22_analyseren');
   await page.waitForSelector('#v-result:not([hidden])', { timeout: 600000 });
   await page.waitForTimeout(1000);

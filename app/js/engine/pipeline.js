@@ -85,6 +85,7 @@ export async function runAnalysis({ source, detector, settings, onProgress = nul
       const kx = cw / sv.dw, ky = ch / sv.dh;
       scan.push({ t: fr.t, dets: res.people.map((d) => [cx + d.x1 * kx, cy + d.y1 * ky, cx + d.x2 * kx, cy + d.y2 * ky, d.conf]) });
       onProgress?.({ phase: 'scan', done: k + 1, total: nScan, elapsedS: (performance.now() - t0) / 1000, etaS: 0, fps: 0, detMs: detector.lastMs || 0 });
+      onFrame?.({ phase: 'scan', k, t: fr.t, img: fr.img, view: sv, plan, dets: scan[scan.length - 1].dets.map((d) => [d[0], d[1], d[2], d[3], d[4]]), balls: [] });
       await nextTick();
     }
     if (scan.length >= 4) {

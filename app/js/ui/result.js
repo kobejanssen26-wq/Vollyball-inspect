@@ -2,13 +2,14 @@
 import { S, $, $$, h, nl, fmtDur, fmtClock, clamp, toast, on, emit, ICON, note, store } from './util.js';
 import { CourtRenderer } from './court.js';
 import { drawSparkline, drawHeatRamp } from './charts.js';
-import { playersAt, trailOf, heatmap, fmtTime, buildView, meanPositions, HEAT } from '../data.js';
+import { playersAt, trailOf, heatmap, fmtTime, buildView, meanPositions, frameIndexAt, HEAT } from '../data.js';
 import { buildResult } from '../engine/builder.js';
 import { ADJUST_DEFAULT } from '../engine/settings.js';
 import { seekTo } from '../engine/video.js';
 
 const C = { t: 0, playing: false, raf: 0, dirty: true, pending: null, seeking: false, dragging: false, court: null, heat: null, sparkP: -1, present: '', vboxes: [], inited: false, vkey: '', vvid: null };
 const SPEEDS = [1, 0.5, 0.25, 2];
+const OTHER_LABEL = { statisch: 'geen speler (stil)', buiten: 'buiten het veld', voorwerp: 'voorwerp' };
 
 const colors = () => (S.result && S.result.team_colors) || ['#338ced', '#e76624'];
 const teamCol = (team) => colors()[team] || '#9aabbb';
@@ -163,13 +164,28 @@ function drawVideo(players) {
   if (!S.ui.boxes) return;
   const sel = S.ui.selected;
   ctx.font = '700 11px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  // personen die de AI niet als speler telt (publiek, scheidsrechter, bank, voorwerpen): zacht grijs, zodat je ziet wat is weggelaten
+  const fr = S.view.frames[frameIndexAt(S.view, C.t)];
+  if (fr && Math.abs(fr.t - C.t) < 0.5) {
+    ctx.lineWidth = 1; ctx.setLineDash([2, 3]); ctx.font = '600 10px system-ui, sans-serif';
+    for (const o of fr.others || []) {
+      const [x1, y1, x2, y2] = o.bbox;
+      const X = ox + (x1 - cx) * sc, Y = oy + (y1 - cy) * sc, w = (x2 - x1) * sc, hh = (y2 - y1) * sc;
+      if (X > W || Y > H || X + w < 0 || Y + hh < 0 || hh < 8) continue;
+      ctx.globalAlpha = 0.55; ctx.strokeStyle = '#cbd5e1'; ctx.strokeRect(X, Y, w, hh);
+      if (hh > 26) { ctx.fillStyle = '#cbd5e1'; ctx.fillText(OTHER_LABEL[o.role] || o.role, X + 2, Y + 7); }
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 1; ctx.font = '700 11px system-ui, sans-serif';
+  }
   for (const p of players) {
     const [x1, y1, x2, y2] = p.box;
     const X = ox + (x1 - cx) * sc, Y = oy + (y1 - cy) * sc, w = (x2 - x1) * sc, hh = (y2 - y1) * sc;
     if (X > W || Y > H || X + w < 0 || Y + hh < 0) continue;
     const col = teamCol(p.team), isSel = p.id === sel;
     ctx.globalAlpha = (sel != null && !isSel ? 0.45 : 1) * p.alpha;
-    ctx.strokeStyle = col; ctx.lineWidth = isSel ? 3 : 1.6; ctx.strokeRect(X, Y, w, hh);
+    ctx.strokeStyle = col; ctx.lineWidth = isSel ? 3 : 1.6;
+    ctx.setLineDash(p.est ? [5, 4] : []);                        // gestippeld = de detector miste de speler even, positie is geschat
+    ctx.strokeRect(X, Y, w, hh); ctx.setLineDash([]);
     const label = `#${p.id}`, tw = ctx.measureText(label).width + 8;
     ctx.fillStyle = col; ctx.fillRect(X, Math.max(0, Y - 15), tw, 15);
     ctx.fillStyle = '#0b1118'; ctx.fillText(label, X + 4, Math.max(0, Y - 15) + 8);
@@ -193,6 +209,7 @@ function buildStrip() {
   strip.replaceChildren();
   for (const id of S.view.ids) {
     const tr = S.view.tracks.get(id);
+    if (tr.meta && tr.meta.short && id !== S.ui.selected) continue;                       // een nummer van minder dan 2 s: wel op het veld, niet in de lijst
     strip.append(h('button', { class: 'pchip', type: 'button', 'data-id': id, 'aria-pressed': String(S.ui.selected === id), 'aria-label': `Speler ${id}, ${teamName(tr.team)}`, onclick: () => select(id) }, dotFor(tr.team), `#${id}`));
   }
   if (!S.view.ids.length) strip.append(h('span', { class: 'hint' }, 'Er zijn geen spelers gevonden. Zie het tabblad Betrouwbaarheid.'));
@@ -218,7 +235,7 @@ function setTab(tab) {
 
 // ---------------------------------------------------------------- statistiek
 function playerRows() {
-  return S.result.tracks.map((t) => ({ id: t.id, team: t.team, secs: t.frames / S.view.fps, dist: t.distance_m, v: t.max_speed_ms }));
+  return S.result.tracks.filter((t) => !t.short).map((t) => ({ id: t.id, team: t.team, secs: t.frames / S.view.fps, dist: t.distance_m, v: t.max_speed_ms }));
 }
 
 function renderStats() {
@@ -234,7 +251,7 @@ function renderStats() {
     tile(nl(S.view.duration, 1), 's', `geanalyseerd${partial ? ` (${fmtClock(S.view.t0)} – ${fmtClock(S.view.tEnd)})` : ''}, ${S.view.frames.length} beelden`),
     tile(nl(st.avg_players_per_frame, 1), '', 'spelers gemiddeld in beeld'),
     tile(`${simul[0]} · ${simul[1]}`, '', `${teamName(0)} · ${teamName(1)}, maximaal tegelijk`),
-    tile(String(st.tracks_players), '', 'nummers uitgedeeld door de AI'),
+    tile(String(rows.length), '', 'nummers van minstens 2 s uitgedeeld door de AI'),
     tile(conf && r.calibration ? conf : r.calibration ? 'ingesteld' : 'geen', '', 'zekerheid van de veldschatting'),
   );
 
@@ -292,6 +309,14 @@ function renderQuality() {
         h('dt', {}, 'Aangenomen gezichtsveld'), h('dd', {}, `${nl(d.assumed_fov_deg, 0)}°`)));
     }
   }
+  const net = d.net;
+  if (cal && net) {
+    box.append(h('div', { class: `conf ${net.confidence === 'geen' ? 'laag' : net.confidence}` }, h('i'), `Netlijn en kant van het net: zekerheid ${net.confidence}`));
+    box.append(h('p', { class: 'hint' }, 'De twee teams staan altijd aan weerszijden van het net. De AI zoekt de lijn die de spelers in twee groepen verdeelt, met een lege strook ertussen, en gebruikt die om te bepalen wie bij welk team hoort. '
+      + (net.confidence === 'hoog' ? 'Hier is die strook duidelijk en wisselt niemand van kant.'
+        : net.confidence === 'middel' ? 'Hier is de scheiding redelijk duidelijk. Kijk of de teams links en rechts goed staan; zo niet, draai of spiegel het veld hieronder.'
+          : 'Hier is de scheiding onduidelijk (de camera staat laag of ver weg, of de spelers lopen door elkaar). De teams volgen dan de shirtkleur en kunnen verwisseld of op de verkeerde helft staan: draai of spiegel het veld hieronder als het niet klopt.')));
+  }
   const adj = S.settings.courtAdjust;
   $('adjScale').value = String(adj.scale); $('adjScaleVal').textContent = `${Math.round(adj.scale * 100)}%`;
 
@@ -302,7 +327,9 @@ function renderQuality() {
   for (const w of warns) wl.append(note('warn', w));
 
   const p = r.processing || {}, st = r.stats;
-  const kv = [['Personen gevolgd', String(st.tracks_total_raw)], ['Na samenvoegen van onderbroken trajecten', String(st.tracks_total_raw - st.tracks_merged)], ['Daarvan op het veld', String(st.tracks_players)],
+  const nOthers = (r.others || []).length ? new Set(r.others.map((o) => o.id)).size : 0;
+  const kv = [['Personen gevolgd', String(st.tracks_total_raw)], ['Niet als speler geteld (publiek, scheids, bank)', String(nOthers)], ['Plekken met een schatting (gat in de detectie)', st.estimated_pct != null ? `${nl(st.estimated_pct, 0)}%` : '–'],
+    ['Speelgebied ingezoomd', p.roi && p.roi.zoomed ? 'ja' : 'nee'], ['Na samenvoegen van onderbroken trajecten', String(st.tracks_total_raw - st.tracks_merged)], ['Daarvan op het veld', String(st.tracks_players)],
     ['Nummers per speler (1 is ideaal)', st.id_fragmentation != null ? nl(st.id_fragmentation, 1) : '–'], ['Posities niet getoond', `${nl(st.unreliable_position_pct, 1)}%`],
     ['Analysetijd', p.elapsed_s ? fmtDur(p.elapsed_s) : '–'], ['Camerabeweging niet gevolgd', p.camera_tracking_failures != null ? `${p.camera_tracking_failures} beelden` : '–'], ['Model', p.model ? `${p.model} (${p.device === 'browser-wasm' ? 'in je browser' : p.device})` : '–']];
   $('procList').replaceChildren(...kv.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));

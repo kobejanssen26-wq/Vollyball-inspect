@@ -18,8 +18,9 @@ const DEG = Math.PI / 180;
 // Zo lang moet iemand (vrijwel) stilstaan om als publiek/bank/scheidsrechter te gelden. Spelers staan soms een paar seconden stil
 // (voor de opslag); die tellen gewoon mee.
 const STILL_MIN_S = 8;
+const SHORT_ID_FRAMES = 16;                // nummers met minder beelden (±2 s) worden in lijsten verborgen, hun positie telt wel mee
 const GAP_FILL_S = 1.5;                    // zo lang mag een speler tussen twee metingen ontbreken om met een schatting te worden opgevuld
-const STITCH_MARGIN = Number(globalThis.__STITCH_MARGIN ?? 0.25);   // herkoppelen alleen als de koppeling ondubbelzinnig is
+const STITCH_MARGIN = 0.25;                // herkoppelen alleen als de koppeling ondubbelzinnig is (zie stitch)
 
 export const ROLE_LABEL = {
   speler: 'Speler', statisch: 'Staat stil (publiek, bank of scheidsrechter)', buiten: 'Buiten het veld', voorwerp: 'Voorwerp of foute detectie',
@@ -272,7 +273,6 @@ function analyzeOnce(raw, s, preset, ctx) {
     return { t, ...summarize(t.id, ts, P, colour6(t.obs)) };
   });
   const mapping = trackSumm.length > 1 ? stitch(trackSumm, unitM, { margin: STITCH_MARGIN }) : {};
-  if (globalThis.__ANALYSIS_DEBUG) globalThis.__ANALYSIS_DEBUG[`pass${ctx.pass || 1}`] = { trackSumm, mapping, unitM };
   const idOf1 = (tid) => (mapping[tid] !== undefined ? mapping[tid] : tid);
   const idOf = (tid) => { const a = idOf1(tid); return ctx.pass === 2 && ctx.extraMerges.has(a) ? ctx.extraMerges.get(a) : a; };
   const nMerged = trackSumm.length ? trackSumm.length - new Set(trackSumm.map((x) => idOf(x.id))).size : 0;
@@ -531,7 +531,8 @@ function analyzeOnce(raw, s, preset, ctx) {
     }
     const f = idFeat.get(id);
     tracksOut.push({ id, team: teams.get(id), team_confidence: r2(teamConf.get(id) || 0), frames: (framesOfId.get(id) || []).length,
-      shirt_hex: f.tor ? labToHex(f.tor) : null, first_t: f.t0, distance_m: r1(dist), max_speed_ms: r1(vmax), role: 'speler' });
+      shirt_hex: f.tor ? labToHex(f.tor) : null, first_t: f.t0, distance_m: r1(dist), max_speed_ms: r1(vmax), role: 'speler',
+      short: (framesOfId.get(id) || []).length < SHORT_ID_FRAMES });
   }
 
   // 12) statistiek en waarschuwingen

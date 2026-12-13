@@ -13,11 +13,11 @@ export function buildView(result) {
   frames.forEach((f) => {
     for (const p of f.players) {
       let a = acc.get(p.id);
-      if (!a) { a = { id: p.id, team: p.team, ts: [], x: [], y: [], box: [], inPlay: [], rel: [], conf: [] }; acc.set(p.id, a); }
+      if (!a) { a = { id: p.id, team: p.team, ts: [], x: [], y: [], box: [], inPlay: [], rel: [], conf: [], est: [] }; acc.set(p.id, a); }
       a.ts.push(f.t);
       a.x.push(p.court ? p.court[0] : NaN); a.y.push(p.court ? p.court[1] : NaN);
       a.box.push(p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]);
-      a.inPlay.push(p.in_play ? 1 : 0); a.rel.push(p.reliable ? 1 : 0); a.conf.push(p.conf);
+      a.inPlay.push(p.in_play ? 1 : 0); a.rel.push(p.reliable ? 1 : 0); a.conf.push(p.conf); a.est.push(p.est ? 1 : 0);
     }
   });
   const meta = new Map(result.tracks.map((t) => [t.id, t]));
@@ -25,12 +25,20 @@ export function buildView(result) {
   for (const [id, a] of acc) {
     tracks.set(id, { id, team: meta.get(id)?.team ?? a.team, meta: meta.get(id) || null, n: a.ts.length,
       ts: Float64Array.from(a.ts), x: Float32Array.from(a.x), y: Float32Array.from(a.y), box: Float32Array.from(a.box),
-      inPlay: Uint8Array.from(a.inPlay), rel: Uint8Array.from(a.rel), conf: Float32Array.from(a.conf) });
+      inPlay: Uint8Array.from(a.inPlay), rel: Uint8Array.from(a.rel), conf: Float32Array.from(a.conf), est: Uint8Array.from(a.est) });
   }
   const ids = [...tracks.keys()].sort((a, b) => tracks.get(a).team - tracks.get(b).team || a - b);
   const view = { t0, tEnd, duration: tEnd - t0, fps, tracks, ids, frames, maxGapS: 0.6, tol: 0.75 / fps, clip: [t0, tEnd] };
   view.activity = activity(view);
   return view;
+}
+
+/** Index van het beeld dat het dichtst bij tijdstip t ligt. */
+export function frameIndexAt(view, t) {
+  const fr = view.frames;
+  let lo = 0, hi = fr.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (fr[m].t < t) lo = m + 1; else hi = m; }
+  return lo > 0 && Math.abs(fr[lo - 1].t - t) < Math.abs(fr[lo].t - t) ? lo - 1 : lo;
 }
 
 /** Positie/box van een speler op tijdstip t (interpolatie), of null als er rond t geen meting is. */
@@ -54,7 +62,7 @@ export function sampleAt(tr, t, maxGapS, tol, clip = null) {
   const fadeIn = clip && ts[0] <= clip[0] + tol ? 1 : (t - ts[0] + tol) / 0.3;
   const fadeOut = clip && ts[n - 1] >= clip[1] - tol ? 1 : (ts[n - 1] - t + tol) / 0.3;
   const edge = Math.min(1, fadeIn, fadeOut);
-  return { x, y, box: [L(tr.box, 0, 4), L(tr.box, 1, 4), L(tr.box, 2, 4), L(tr.box, 3, 4)], inPlay: !!(tr.inPlay[a] || tr.inPlay[b]), rel: !!tr.rel[a], alpha: Math.max(0, edge) };
+  return { x, y, box: [L(tr.box, 0, 4), L(tr.box, 1, 4), L(tr.box, 2, 4), L(tr.box, 3, 4)], inPlay: !!(tr.inPlay[a] || tr.inPlay[b]), rel: !!tr.rel[a], est: !!(tr.est && tr.est[a] && tr.est[b]), alpha: Math.max(0, edge) };
 }
 
 export function playersAt(view, t, maxGapS = view.maxGapS) {
