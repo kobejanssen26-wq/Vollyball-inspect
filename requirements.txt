@@ -1,0 +1,10 @@
+# Python 3.10+  (getest op 3.13)
+ultralytics>=8.3        # YOLO + ByteTrack (installeert ook PyTorch; CPU is voldoende)
+lap>=0.5.12             # nodig voor ByteTrack
+opencv-python-headless>=4.9
+numpy>=1.26
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+pytest>=8
+httpx>=0.27

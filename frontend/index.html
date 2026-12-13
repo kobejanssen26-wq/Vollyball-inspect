@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Volleyball Analyzer — testversie</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>🏐 Volleyball Analyzer <small>testversie · lokaal</small></h1>
+  <nav id="tabs">
+    <button data-tab="video" class="active">1 · Video</button>
+    <button data-tab="calib">2 · Veldkalibratie</button>
+    <button data-tab="analysis">3 · Analyse</button>
+    <button data-tab="result">4 · Resultaat</button>
+  </nav>
+  <div id="current">geen video gekozen</div>
+</header>
+<div id="toast" hidden></div>
+
+<main>
+<section id="tab-video" class="tab active">
+  <h2>Video uploaden</h2>
+  <p class="hint">Kies een MP4-bestand van een volleybalwedstrijd. Het bestand blijft lokaal in de map <code>data/</code>.</p>
+  <input type="file" id="file" accept="video/mp4,.mp4,.m4v,.mov">
+  <button id="upload" class="primary">Uploaden</button>
+  <progress id="up-prog" value="0" max="100" hidden></progress>
+  <h2>Je video's</h2>
+  <div id="joblist"></div>
+</section>
+
+<section id="tab-calib" class="tab">
+  <h2>Veldkalibratie (voor het bovenaanzicht)</h2>
+  <p class="hint">Klik op het beeld minstens <b>4</b> herkenbare punten van het veld (hoeken, netpalen aan de zijlijn, 3m-lijnen op de zijlijn) en kies per punt welk veldpunt het is.
+     Meer punten (5+) geeft een foutschatting. Het veld is 18 × 9 m; het net staat op x = 9. Punten buiten het beeld kun je niet gebruiken — kies dan andere herkenbare punten.</p>
+  <div class="row">
+    <label>Tijdstip <input type="range" id="cal-t" min="0" max="1" step="0.1" value="0"></label>
+    <span id="cal-tl">0.0 s</span>
+    <button id="cal-clear">Alle punten wissen</button>
+    <button id="cal-save" class="primary">Kalibratie opslaan</button>
+    <label><input type="checkbox" id="cal-crop" checked> toon uitsnede</label>
+  </div>
+  <div class="calwrap">
+    <div class="canvaswrap"><canvas id="cal-canvas"></canvas></div>
+    <div>
+      <div id="cal-points"></div>
+      <div id="cal-info" class="hint"></div>
+    </div>
+  </div>
+</section>
+
+<section id="tab-analysis" class="tab">
+  <h2>Analyse starten</h2>
+  <div class="row">
+    <button id="an-start" class="primary">▶ Analyse starten</button>
+    <button id="an-stop" class="danger">■ Stoppen</button>
+    <input id="an-label" placeholder="Label voor deze analyse (optioneel)">
+    <button id="an-save-defaults">Instellingen bewaren als standaard</button>
+    <button id="an-reset">Standaardwaarden</button>
+  </div>
+  <div id="an-progress" hidden>
+    <progress id="an-bar" value="0" max="100"></progress>
+    <div id="an-msg"></div>
+  </div>
+  <div id="settings-form"></div>
+  <h2>Eerdere analyses</h2>
+  <div class="row"><button id="runs-compare">Vergelijk alle analyses</button></div>
+  <div id="runs"></div>
+  <div id="compare"></div>
+</section>
+
+<section id="tab-result" class="tab">
+  <div class="row">
+    <label>Analyse <select id="res-run"></select></label>
+    <button id="res-reload">Herberekenen (na kalibratie/teaminstelling)</button>
+    <label><input type="checkbox" id="dbg" checked> Debug: boxen, ID's en voetpunten op video</label>
+    <label><input type="checkbox" id="dbg-court"> toon veldlijnen op video</label>
+    <label><input type="checkbox" id="trails" checked> sporen</label>
+  </div>
+  <div id="res-warn"></div>
+  <div class="viewers">
+    <div class="pane">
+      <h3>Originele video</h3>
+      <div class="videowrap"><video id="vid" playsinline preload="auto"></video><canvas id="vid-ov"></canvas></div>
+    </div>
+    <div class="pane">
+      <h3>Bovenaanzicht <span id="td-note" class="hint"></span></h3>
+      <canvas id="td"></canvas>
+    </div>
+  </div>
+  <div class="controls">
+    <button id="c-play" class="primary">▶</button>
+    <button id="c-back5">⏪ 5s</button>
+    <button id="c-fb">◀ frame</button>
+    <button id="c-ff">frame ▶</button>
+    <button id="c-fwd5">5s ⏩</button>
+    <span id="speeds"></span>
+    <input type="range" id="c-seek" min="0" max="1" step="0.01" value="0">
+    <input type="number" id="c-time" step="0.1" min="0" value="0"> s
+  </div>
+  <div class="hint" id="actions-note">Acties (serve, aanval, blok…) en baltracking komen in Fase 3; ze worden bewust niet gesimuleerd.</div>
+  <div id="res-teams" class="teamform"></div>
+  <div id="dash"></div>
+</section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
