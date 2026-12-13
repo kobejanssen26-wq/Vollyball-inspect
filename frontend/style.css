@@ -23,7 +23,7 @@ input[type=range]{padding:0}input[type=checkbox]{padding:0}
 .job.sel{border-color:var(--acc)}.job .grow{flex:1}.badge{font-size:11px;padding:1px 7px;border-radius:9px;background:#223}.badge.ok{background:#12483f}.badge.no{background:#4a3a12}
 .calwrap{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:14px;align-items:start}
 .canvaswrap{background:#000;border-radius:8px;overflow:hidden}
-#cal-canvas{width:100%;display:block;cursor:crosshair}
+#cal-canvas{width:100%;display:block;cursor:crosshair;touch-action:manipulation}
 .pt{display:flex;gap:6px;align-items:center;margin:4px 0}.pt .n{width:22px;height:22px;border-radius:50%;background:var(--acc);color:#04201c;text-align:center;font-weight:700;line-height:22px;flex:none}
 .pt select{flex:1;min-width:0}
 #settings-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:12px;margin-top:12px}
@@ -47,3 +47,16 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px}.card b{display:block;font-size:20px}.card span{color:var(--mut);font-size:12px}
 .teamform{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
 .sw{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:middle;margin-right:4px}
+/* ---- mobiel ---- */
+@media (max-width:900px){
+  main{padding:10px}
+  header{gap:6px;padding:8px 10px}#current{margin-left:0;width:100%}
+  nav{display:flex;flex-wrap:wrap}nav button{padding:8px 9px;font-size:13px}
+  .viewers,.calwrap{grid-template-columns:1fr}
+  button,select,input{min-height:40px}
+  .controls{gap:6px}.controls input[type=range]{min-width:100%;order:9}
+  #settings-form{grid-template-columns:1fr}
+  .job{flex-wrap:wrap}
+  table{display:block;overflow-x:auto;white-space:nowrap}
+  .videowrap video{max-height:45vh}
+}

@@ -1,3 +1,13 @@
+---
+title: Volleyball Analyzer
+emoji: 🏐
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Volleyball Analyzer — testversie (Fase 1)
 
 Lokale testomgeving om volleybalvideo's (MP4) te analyseren: spelers detecteren en volgen, teams herkennen en
