@@ -14,6 +14,28 @@ test('plan: uitsnede, detectieresolutie (veelvoud van 32) en aantal beelden', ()
   assert.equal(q.n, 50); assert.deepEqual(q.crop, [0, 0, 1920, 1080]);
 });
 
+test('fragment: beginpunt en lengte bepalen welke tijdstippen worden opgevraagd', async () => {
+  const a = planAnalysis(1280, 720, 100, { startSeconds: 30, maxSeconds: 20, analysisFps: 5 });
+  assert.equal(a.start, 30); assert.equal(a.n, 100); assert.equal(a.duration, 20);
+  const b = planAnalysis(1280, 720, 100, { startSeconds: 90, analysisFps: 5 });                // zonder lengte: tot het einde
+  assert.equal(b.n, 50); assert.equal(b.duration, 10);
+  const c = planAnalysis(1280, 720, 100, { startSeconds: 100, analysisFps: 5 });               // er blijft minstens een seconde over
+  assert.equal(c.start, 99); assert.equal(c.n, 5);
+  assert.equal(planAnalysis(1280, 720, 100, { startSeconds: -5 }).start, 0);
+  assert.equal(planAnalysis(1280, 720, 100, {}).start, 0);
+  const d = planAnalysis(1280, 720, 100, { startSeconds: 95, maxSeconds: 60, analysisFps: 5 }); // de lengte wordt afgekapt op het einde van de video
+  assert.equal(d.n, 25);
+
+  // de pijplijn vraagt de beelden vanaf het beginpunt op en bewaart die tijden
+  const asked = [];
+  const src = { width: 320, height: 240, duration: 100, async frame(t, plan) { asked.push(t); return { img: { data: new Uint8ClampedArray(plan.dw * plan.dh * 4), width: plan.dw, height: plan.dh }, t }; } };
+  const det = { lastMs: 1, async detect() { return { people: [], balls: [] }; } };
+  const { raw } = await runAnalysis({ source: src, detector: det, settings: { startSeconds: 30, maxSeconds: 2, analysisFps: 4, detSize: 320, stabilizeCamera: false } });
+  assert.deepEqual(asked, [30, 30.25, 30.5, 30.75, 31, 31.25, 31.5, 31.75]);
+  assert.equal(raw.frames[0].t, 30); assert.equal(raw.frames.at(-1).t, 31.75);
+  assert.equal(raw.processing.start_s, 30);
+});
+
 test('NMS en decodering van YOLO-uitvoer', () => {
   assert.ok(Math.abs(iou([0, 0, 10, 10], [5, 0, 15, 10]) - 1 / 3) < 1e-9);
   const keep = nms([[0, 0, 10, 10], [1, 0, 11, 10], [50, 50, 60, 60]], [0.9, 0.8, 0.7], 0.5);

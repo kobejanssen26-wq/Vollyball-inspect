@@ -1,5 +1,5 @@
 // Resultaatscherm: video en bovenaanzicht gelijktijdig, tijdbalk, spelerkeuze, statistiek, warmtekaart en betrouwbaarheid.
-import { S, $, $$, h, nl, fmtDur, clamp, toast, on, ICON, note, store } from './util.js';
+import { S, $, $$, h, nl, fmtDur, fmtClock, clamp, toast, on, ICON, note, store } from './util.js';
 import { CourtRenderer } from './court.js';
 import { drawSparkline, drawHeatRamp } from './charts.js';
 import { playersAt, trailOf, heatmap, fmtTime, buildView, meanPositions, HEAT } from '../data.js';
@@ -106,7 +106,7 @@ function render() {
   C.court.mode = S.ui.mode;
   C.court.draw(scene(players));
   drawVideo(players);
-  $('timeNow').textContent = fmtTime(C.t - S.view.t0);
+  $('timeNow').textContent = fmtTime(C.t);                       // de eigen tijd van de video, zodat je het moment makkelijk terugvindt
   if (!C.dragging) $('scrub').value = String(C.t);
   const prog = (C.t - S.view.t0) / Math.max(0.1, S.view.tEnd - S.view.t0);
   if (Math.abs(prog - C.sparkP) > 0.003) { C.sparkP = prog; drawSparkline($('sparkCanvas'), S.view.activity, prog); }
@@ -210,9 +210,10 @@ function renderStats() {
   const simul = [0, 0];
   for (const f of S.view.frames) { const c = [0, 0]; for (const p of f.players) if (p.team === 0 || p.team === 1) c[p.team]++; simul[0] = Math.max(simul[0], c[0]); simul[1] = Math.max(simul[1], c[1]); }
   const tile = (value, unit, label) => h('div', { class: 'tile' }, h('b', {}, value, unit ? h('small', {}, unit) : null), h('span', {}, label));
+  const partial = S.view.t0 > 0.6 || (S.video && S.view.tEnd < S.video.duration - 1.5);     // een stuk van de video, niet alles
   $('statTiles').replaceChildren(
     tile(String(st.max_players_in_frame), '', 'spelers tegelijk in beeld, maximaal'),
-    tile(nl(S.view.duration, 1), 's', `geanalyseerd, ${S.view.frames.length} beelden`),
+    tile(nl(S.view.duration, 1), 's', `geanalyseerd${partial ? ` (${fmtClock(S.view.t0)} – ${fmtClock(S.view.tEnd)})` : ''}, ${S.view.frames.length} beelden`),
     tile(nl(st.avg_players_per_frame, 1), '', 'spelers gemiddeld in beeld'),
     tile(`${simul[0]} · ${simul[1]}`, '', `${teamName(0)} · ${teamName(1)}, maximaal tegelijk`),
     tile(String(st.tracks_players), '', 'nummers uitgedeeld door de AI'),

@@ -103,6 +103,9 @@ details.tips ul { margin: 0; padding: 0 16px 16px 34px; display: grid; gap: 8px;
 .crop-rect i.sw { left: -13px; bottom: -13px; cursor: nesw-resize; } .crop-rect i.se { right: -13px; bottom: -13px; cursor: nwse-resize; }
 .opt { display: grid; gap: 8px; }
 .opt .est { font-size: 13px; color: var(--ink-2); }
+.range-lbl { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.range-lbl span { color: var(--ink-2); font-weight: 500; font-size: 14px; }
+#startSlider { width: 100%; height: 34px; margin: 0; }
 .sticky-cta { position: sticky; bottom: 0; padding: 12px 0 calc(8px + var(--safe-b)); background: linear-gradient(to top, var(--bg) 70%, transparent); }
 .sticky-cta .btn { width: 100%; }
 

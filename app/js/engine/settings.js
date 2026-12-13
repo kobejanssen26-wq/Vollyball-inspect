@@ -4,6 +4,7 @@
 export const SCHEMA = [
   // --- Analyse ---
   { name: 'analysisFps', type: 'float', def: 8, group: 'Analyse', label: 'Analyse-tempo (beelden per seconde)', help: 'Hoger = nauwkeuriger volgen, maar de analyse duurt langer. 6–10 is een goede balans.', min: 2, max: 30, step: 1, post: false },
+  { name: 'startSeconds', type: 'float', def: 0, group: 'Analyse', label: 'Beginpunt (seconden)', help: 'Vanaf welk moment in de video de analyse begint.', min: 0, step: 1, post: false },
   { name: 'maxSeconds', type: 'float', def: 0, group: 'Analyse', label: 'Maximaal aantal seconden (0 = alles)', help: 'Handig om snel te testen.', min: 0, step: 5, post: false },
   { name: 'crop', type: 'list', def: [], group: 'Analyse', label: 'Uitsnede [x, y, breedte, hoogte]', help: 'Voor montages: alleen dit deel van het beeld wordt geanalyseerd.', post: false },
   { name: 'detSize', type: 'int', def: 960, group: 'Analyse', label: 'Detectie-resolutie (lange zijde, px)', help: 'Hoger = betere detectie van kleine/verre spelers, maar trager (640 snel, 960 normaal, 1280 nauwkeurig).', min: 320, max: 1920, step: 32, post: false },

@@ -118,6 +118,11 @@ if (has('analyze')) {
   await page.click('#cropPresets button[data-crop="top"]');
   await page.click(`#qualitySeg button[data-q="${flag('quality', 'fast')}"]`);
   await page.click(`#lengthSeg button[data-len="${flag('len', '30')}"]`);
+  if (flag('start', null) !== null) {                       // beginpunt kiezen met de schuif (seconden)
+    await page.evaluate((v) => { const s = document.getElementById('startSlider'); s.value = v; s.dispatchEvent(new Event('input', { bubbles: true })); }, flag('start'));
+    await page.waitForTimeout(600);
+    console.log('  fragment:', await text('#rangeLbl'));
+  }
   await page.waitForTimeout(800);
   console.log('  schatting:', await text('#qualityEst'));
   await shot('21_voorbereiden_gekozen');

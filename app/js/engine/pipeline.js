@@ -17,9 +17,12 @@ export function planAnalysis(width, height, duration, settings) {
     cw = Math.max(16, Math.min(width - cx, Math.round(s.crop[2]))); ch = Math.max(16, Math.min(height - cy, Math.round(s.crop[3])));
   }
   const scale = s.detSize / Math.max(cw, ch);
-  const dur = s.maxSeconds > 0 ? Math.min(duration, s.maxSeconds) : duration;
+  // fragment: vanaf `start` (s), hoogstens `maxSeconds` lang (0 = tot het einde); er blijft altijd minstens een seconde over
+  const start = Math.max(0, Math.min(s.startSeconds, Math.max(0, duration - 1)));
+  const avail = Math.max(0, duration - start);
+  const dur = s.maxSeconds > 0 ? Math.min(avail, s.maxSeconds) : avail;
   const n = Math.max(1, Math.floor(dur * s.analysisFps));
-  return { crop: [cx, cy, cw, ch], dw: round32(cw * scale), dh: round32(ch * scale), n, fps: s.analysisFps, duration: dur, s };
+  return { crop: [cx, cy, cw, ch], dw: round32(cw * scale), dh: round32(ch * scale), n, fps: s.analysisFps, start, duration: dur, s };
 }
 
 /** Verkleint een RGBA-beeld naar een grijsbeeld van breedte `ww` (gemiddelde per blok). */
@@ -60,7 +63,7 @@ export async function runAnalysis({ source, detector, settings, onProgress = nul
   for (let k = 0; k < plan.n; k++) {
     if (signal?.aborted) break;
     let fr;
-    try { fr = await source.frame(k / plan.fps, plan); } catch (e) { if (signal?.aborted) break; continue; }   // een beeld dat niet te lezen is overslaan
+    try { fr = await source.frame(plan.start + k / plan.fps, plan); } catch (e) { if (signal?.aborted) break; continue; }   // een beeld dat niet te lezen is overslaan
     const img = fr.img;
     const res = await detector.detect(img, { conf: s.conf, iouThr: s.iou });
     const dets = res.people
@@ -95,7 +98,7 @@ export async function runAnalysis({ source, detector, settings, onProgress = nul
     video: { width: source.width, height: source.height, fps: source.fps || null, frame_count: null, duration_s: +source.duration.toFixed(3) },
     stride: null, crop: s.crop.length === 4 ? plan.crop : null, frames,
     processing: { elapsed_s: +elapsed.toFixed(2), frames_processed: frames.length, fps: +(frames.length / Math.max(elapsed, 1e-6)).toFixed(2), raw_detections: rawDets,
-      device: 'browser-wasm', model: 'yolo11n', analysis_fps: plan.fps, camera_tracking_failures: stab ? stab.failures : 0, aborted: !!signal?.aborted },
+      device: 'browser-wasm', model: 'yolo11n', analysis_fps: plan.fps, start_s: +plan.start.toFixed(3), camera_tracking_failures: stab ? stab.failures : 0, aborted: !!signal?.aborted },
   };
   return { raw, plan };
 }

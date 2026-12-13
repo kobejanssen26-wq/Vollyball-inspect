@@ -2,7 +2,7 @@
 import { S, $, go, toast, on } from './ui/util.js';
 import { ensureEngine } from './ui/engine.js';
 import { initHome } from './ui/home.js';
-import { initPrepare, openPrepare } from './ui/prepare.js';
+import { initPrepare, openPrepare, planChoice } from './ui/prepare.js';
 import { runAnalysisView } from './ui/analyze.js';
 import { initResult, showResultData, rebuild, stopPlayback } from './ui/result.js';
 import { loadSettings, initSettings, openSheet, CAL_KEYS } from './ui/settings.js';
@@ -33,7 +33,7 @@ async function onPickFile(file) {
   try {
     const v = await loadVideo(file);
     setVideo(v, file.name || 'Video', false);
-    S.crop = null; S.raw = null;
+    S.crop = null; S.raw = null; S.lastChoice = null;
     go('prepare');
     await openPrepare();
   } catch (e) {
@@ -69,6 +69,7 @@ async function onStart(plan) {
     if (S.engine.status !== 'ready') { showError('prepError', `Het AI-model kon niet geladen worden. ${S.engine.error || ''} Controleer je verbinding en probeer het opnieuw.`); return; }
   }
   S.settings.courtAdjust = { ...ADJUST_DEFAULT };
+  S.lastChoice = planChoice();
   let out;
   try { out = await runAnalysisView({ ...S.settings, ...plan }); } catch (e) {
     console.error(e);
@@ -111,7 +112,7 @@ function boot() {
   initPrepare({ onBack: () => go('home'), onStart });
   initResult({ onBack: () => { stopPlayback(); go('home'); }, onSettings: openSheet });
   initSettings({ onChange: onSettingsChange });
-  $('reanalyze').addEventListener('click', () => { stopPlayback(); go('prepare'); openPrepare({ presetCrop: S.crop }); });
+  $('reanalyze').addEventListener('click', () => { stopPlayback(); go('prepare'); openPrepare({ presetCrop: S.crop, preset: S.lastChoice }); });
   const chip = $('engineChip');
   on('engine', () => { chip.classList.toggle('err', S.engine.status === 'error'); if (S.engine.status === 'error') chip.title = 'Tik om opnieuw te proberen'; });
   chip.addEventListener('click', () => { if (S.engine.status === 'error') { S.engine.promise = null; ensureEngine(); } });

@@ -24,7 +24,9 @@ export const fmtDur = (s) => {
   const m = Math.floor(s / 60), r = s % 60;
   return m < 60 ? `${m} min ${String(r).padStart(2, '0')} s` : `${Math.floor(m / 60)} u ${m % 60} min`;
 };
-export const fmtApprox = (s) => (s < 45 ? 'minder dan een minuut' : s < 90 ? 'ongeveer een minuut' : `ongeveer ${Math.round(s / 60)} minuten`);
+/** Klokstijl m:ss, bv. 3:05. */
+export const fmtClock = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const fmtApprox =(s) => (s < 45 ? 'minder dan een minuut' : s < 90 ? 'ongeveer een minuut' : `ongeveer ${Math.round(s / 60)} minuten`);
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- opslag (kan ontbreken of een fout geven in de viewer) ----

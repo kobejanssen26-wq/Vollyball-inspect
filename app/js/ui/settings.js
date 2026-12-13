@@ -4,7 +4,7 @@ import { SCHEMA, ADJUST_DEFAULT, defaultSettings, normalizeSettings } from '../e
 
 const KEY = 'vb.settings.v1';
 /** Per video bepaald in het voorbereidingsscherm; niet bewaren en niet tonen. */
-const PER_VIDEO = new Set(['crop', 'maxSeconds', 'analysisFps', 'detSize']);
+const PER_VIDEO = new Set(['crop', 'startSeconds', 'maxSeconds', 'analysisFps', 'detSize']);
 const TEAM_FIELDS = new Set(['teamColors', 'teamNames', 'teamShirtColors']);
 /** Deze instellingen veranderen de veldschatting zelf; bij de rest blijft de schatting staan. */
 export const CAL_KEYS = new Set(['autoCalibrate', 'autoOrient', 'personHeightM', 'fovDeg', 'minTrackSeconds']);
@@ -19,7 +19,7 @@ const GROUPS = [
 
 export function loadSettings() {
   S.settings = normalizeSettings(store.get(KEY, null));
-  S.settings.crop = []; S.settings.maxSeconds = 0; S.settings.courtAdjust = { ...ADJUST_DEFAULT };
+  S.settings.crop = []; S.settings.startSeconds = 0; S.settings.maxSeconds = 0; S.settings.courtAdjust = { ...ADJUST_DEFAULT };
   return S.settings;
 }
 
@@ -102,7 +102,7 @@ function renderBody() {
 }
 
 function resetAll() {
-  const keep = { crop: S.settings.crop, maxSeconds: S.settings.maxSeconds, courtAdjust: S.settings.courtAdjust };
+  const keep = { crop: S.settings.crop, startSeconds: S.settings.startSeconds, maxSeconds: S.settings.maxSeconds, courtAdjust: S.settings.courtAdjust };
   S.settings = { ...defaultSettings(), ...keep };
   persist(); renderBody();
   changed(...SCHEMA.map((f) => f.name));

@@ -1,69 +1,121 @@
----
-title: Volleyball Analyzer
-emoji: 🏐
-colorFrom: green
-colorTo: blue
-sdk: docker
-app_port: 7860
-pinned: false
----
+# Volleyball Analyzer
 
-# Volleyball Analyzer — testversie (Fase 1)
+Upload een video van een volleybalwedstrijd en krijg een **bovenaanzicht van het veld (18 × 9 m)** met alle spelers erop,
+synchroon met de originele video. Bedoeld om achteraf te bekijken waar spelers stonden en liepen, bijvoorbeeld:
+*stond ik op de juiste plek?*
 
-Lokale testomgeving om volleybalvideo's (MP4) te analyseren: spelers detecteren en volgen, teams herkennen en
-omzetten naar een **bovenaanzicht van het veld (18 × 9 m)**, synchroon met de originele video.
-Alle analyse is echt (YOLO + ByteTrack); er worden geen detecties verzonnen. Onzekere posities worden niet getoond.
+Alles draait **in de browser** (ook op een telefoon): de AI-detectie, het volgen van spelers, het schatten van het veld
+en de weergave. Je video wordt nergens naartoe gestuurd. Je hoeft geen punten aan te klikken: het veld wordt automatisch
+geschat uit de spelers zelf.
 
-## Starten
+## Gebruiken
 
-**Windows:** dubbelklik `start_windows.bat` (eerste keer installeert alles; Python 3.10+ nodig). Daarna opent de browser op http://127.0.0.1:8000.
+1. Open de app, kies **Kies een video** (of eerst **Bekijk de voorbeeldanalyse**).
+2. Kies het stuk dat je wilt analyseren (begin en lengte), eventueel een uitsnede en de kwaliteit. De app schat hoe lang het duurt.
+3. Wacht tot de analyse klaar is (houd het scherm open). Daarna zie je video en bovenaanzicht naast elkaar, met 2D/3D, sporen,
+   teamvorm, een warmtekaart en per speler tijd, afstand en snelheid. Tik op een speler (in de video, op het veld of in de strook)
+   om die te volgen.
+4. Klopt het veld niet met wat je ziet? Op het tabblad *Betrouwbaarheid* kun je het veld draaien, spiegelen, verschuiven en schalen;
+   de spelers blijven staan waar ze staan.
 
-**Handmatig (Windows/macOS/Linux):**
+Tips voor een goede analyse: een vaste camera, het hele veld in beeld, spelers zo groot mogelijk in beeld, en een stuk waarin
+veel spelers tegelijk zichtbaar zijn. Hoe korter het stuk, hoe sneller klaar (op een telefoon duurt het al snel minuten).
+
+## Zelf bouwen en draaien
+
+Nodig: Python 3.10 of nieuwer en Node.js (voor `npm`, en voor de tests). De grote bestanden (AI-model en ONNX Runtime) staan niet
+in git; ze worden gemaakt door een script:
+
 ```bash
-python -m venv .venv
-.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python run.py                   # http://127.0.0.1:8000
+python tools/prepare_assets.py     # exporteert yolo11n naar ONNX en haalt onnxruntime-web (npm) binnen
+python tools/build_dist.py         # zet alles wat de app nodig heeft in dist/ en controleert de limieten
+python -m http.server -d dist 8080 # open http://localhost:8080
 ```
-Geen GPU nodig: de CPU wordt gebruikt tenzij CUDA beschikbaar is (instelling *Apparaat*). Modelgewichten (`yolo11n.pt`) worden bij de eerste run automatisch gedownload.
 
-## Werkwijze in de interface
-1. **Video** – upload een MP4.
-2. **Veldkalibratie** – klik ≥ 4 herkenbare veldpunten aan (hoeken, netpalen aan de zijlijn, 3m-lijn op de zijlijn) en koppel ze aan het juiste veldpunt. Met 5+ punten krijg je een foutschatting in meters. Zonder kalibratie zijn er **geen** veldposities en geen filtering van publiek.
-3. **Analyse** – pas instellingen aan (sampling, model, resolutie, tracker, uitsnede…), start, volg de voortgang, stop indien nodig. Elke run wordt bewaard zodat je versies kunt vergelijken.
-4. **Resultaat** – video links, bovenaanzicht rechts; de video is de klok, dus pauzeren/spoelen/snelheid (0.25×–2×) houdt beide exact synchroon. Debugmodus toont boxen, ID's, confidence, voetpunten en projecteert de veldlijnen terug op de video (zo zie je direct of de kalibratie klopt).
+`dist/` is een gewone statische site (geen server-code): die kun je op elke statische hosting zetten. De app is ook zo gebouwd dat
+hij als *artifact* gepubliceerd kan worden (bestandstypen en groottes blijven binnen de limieten: 32 MiB per bestand, 64 MiB totaal).
+Voor een aangepaste voorbeeldanalyse: `node tools/make_sample.mjs pad/naar/raw.json`.
 
-Kalibratie, teams, filtering en weergave kun je **achteraf** aanpassen zonder de video opnieuw te analyseren (alleen detectie/tracking-instellingen vereisen een nieuwe run).
+## Hoe het werkt
 
-## Architectuur
 ```
-config/               Settings (dataclass, JSON, schema voor het instellingenpaneel)
-video_processing/     reader (frame sampling) + pipeline (detectie → tracking → raw.json)
-player_detection/     YOLO persoonsdetectie (vervangbaar via DETECTORS)
-player_tracking/      ByteTrack (Ultralytics) als losse module
-team_detection/       torsokleur (Lab) per detectie → mediaan per track → k-means / vaste shirtkleuren
-court_calibration/    homography beeld→veld, voetpunt (onderrand box), validatie
-animation/            builder: raw + kalibratie + instellingen → afspeelbaar resultaat, statistieken, waarschuwingen
-ball_detection/       (Fase 3) nog leeg
-action_recognition/   (Fase 3) nog leeg
-api/                  FastAPI (upload, kalibratie, analyse/stop/voortgang, resultaten)
-frontend/             statische HTML/JS/Canvas (geen build-stap nodig)
-tests/                pytest
-data/                 lokale opslag (video's, runs, instellingen) — niet in git
+video → beelden op 5–10 per seconde → YOLO11n (ONNX Runtime Web, WASM) → ByteTrack → camerastabilisatie
+      → tracks aan elkaar plakken → teams (shirtkleur, k-means) → veldschatting → bovenaanzicht + statistiek
 ```
-Positiebepaling gebruikt het **voetpunt** (midden onderrand van de box), niet het boxmidden. Voetpunten die tegen de beeld-/uitsnederand liggen worden als onbetrouwbaar gemarkeerd en niet geplot.
+
+* **Detectie:** YOLO11n, alleen de klasse *persoon*. Er worden geen detecties verzonnen; ontbrekende metingen blijven ontbrekend.
+* **Veldschatting (zonder aanklikken):** de lengte van een speler in beeld verraadt de camerahoogte en -kanteling (pinhole-model met
+  aangenomen lichaamslengte 1,78 m en een gezichtsveld van 70°). Daarmee komen de voetpunten op de vloer; het veld wordt zo
+  neergelegd dat de spelers erin passen, met het net tussen de twee teams. Staan de teams duidelijk aan weerszijden in de diepte,
+  dan wordt het veld 90° gedraaid. De app zegt eerlijk hoe zeker die schatting is (hoog / middel / laag) en waarom.
+* **Afstand en snelheid:** posities worden afgevlakt en in stappen van minstens een halve seconde opgeteld; onmogelijke sprongen
+  knippen een spoor door. Dat voorkomt dat meetruis de afstand opblaast.
+* **Camera beweegt?** Een kleine pan of trilling wordt gevolgd en uit de posities gehaald. Zoomen of een grote beweging niet.
 
 ## Tests
+
 ```bash
-python -m pytest -q tests
+node --test app/tests/*.test.mjs          # browser-engine: tracker, stabilizer, kalibratie, bouwer, pijplijn, …
+python -m pytest -q tests                 # Python-engine
+E2E_OUT=/tmp/ui node app/tests/e2e_ui.mjs [--analyze] [--wide] [--quality=fast] [--len=30] [--start=8]   # hele interface in headless Chromium (Playwright), met schermafbeeldingen
+node app/tests/e2e_engine.mjs [video.mp4] # alleen de engine in een echte browser
+python tools/make_fixtures.py             # 'golden' testdata van Python voor de JS-tests opnieuw maken
 ```
 
-## Status per fase
-- **Fase 1 (nu):** upload, detectie, tracking, teams, kalibratie, bovenaanzicht, synchrone weergave, dashboard, instellingen, runvergelijking. ✔
-- **Fase 2:** betere detectie/ID-stabiliteit (ReID, groter model, pose voor voetpunt), automatische veldlijnherkenning, handmatige ID-correctie.
-- **Fase 3:** bal- en actieherkenning. **Fase 4:** tactische analyse.
+De JavaScript-engine rekent hetzelfde als de Python-engine: de JS-tests vergelijken hun uitvoer met testdata die uit Python komt.
+De twee e2e-scripts hebben Playwright met Chromium nodig (`npm i playwright`) en de bestanden uit `tools/prepare_assets.py`.
 
-## Bekende beperkingen (eerlijk)
-- Tracking op CPU met `yolo11n` is snel (~8 fps) maar kleine/verre spelers worden gemist en ID's kunnen wisselen na lange occlusie; het dashboard toont een *fragmentatie*-score.
-- Kalibratie is handmatig en gaat uit van een **vaste camera**. Beweegt/zoomt de camera, dan klopt de projectie niet.
-- Een montage-video (zoals een social-media demo met beeld-in-beeld) vereist een uitsnede-instelling.
+## Indeling
+
+```
+app/                    de web-app (alles wat in de browser draait)
+  index.html, css/
+  js/app.js             opstart en koppeling van de schermen
+  js/engine/            detector, tracker (ByteTrack), stabilizer, kalibratie (veldschatting), stitching, teams, bouwer, pijplijn, video
+  js/ui/                startscherm, voorbereiden, analyseren, resultaat, instellingen, veld (2D/3D), grafieken
+  js/data.js            weergavegegevens: interpolatie, warmtekaart, omhulling
+  sample/               voorbeeldvideo en -analyse
+  tests/                node-tests, fixtures, end-to-end
+  model/, vendor/       AI-model en ONNX Runtime (gegenereerd, niet in git)
+tools/                  prepare_assets, build_dist, make_sample, make_fixtures
+dist/                   gegenereerde statische site (niet in git)
+
+config/ video_processing/ player_detection/ player_tracking/ team_detection/ court_calibration/ animation/ api/ frontend/ tests/
+                        de Python-engine (optioneel, zie hieronder)
+```
+
+## Python-engine (optioneel)
+
+Dezelfde pijplijn in Python (Ultralytics YOLO + ByteTrack, OpenCV), met een FastAPI-server en een oudere, technischere interface
+(runs vergelijken, debugweergave, handmatige veldkalibratie met aangeklikte punten). Handig als referentie, voor snellere analyse
+op een computer met een flinke CPU/GPU, en als bron van de testdata voor de JS-engine.
+
+```bash
+pip install -r requirements.txt
+python run.py                      # http://127.0.0.1:8000   (Windows: dubbelklik start_windows.bat)
+```
+
+Het gewicht `yolo11n.pt` wordt bij de eerste run automatisch gedownload. De `Dockerfile` draait deze server in een container (poort 7860).
+Verschil met de browser-versie: de teamrichting-aanwijzing om het veld te draaien (*Veld draaien op basis van de teams*) zit alleen in de JS-engine.
+
+## Beperkingen (eerlijk)
+
+* De veldschatting is een **schatting**: reken op een afwijking van grofweg 1 tot 2 meter, vooral in de diepte, en soms een kwartslag
+  gedraaid. Dat is te corrigeren op het tabblad *Betrouwbaarheid*. Hoe meer spelers tegelijk in beeld en hoe meer diepte in het beeld,
+  hoe beter. Een zeer plat beeld (alle spelers even ver weg) geeft een lage zekerheid.
+* Kleine of verre spelers worden vaker gemist; nummers kunnen wisselen na een lange onderbreking (iemand die achter anderen staat).
+  Het aantal uitgedeelde nummers is dus groter dan het aantal spelers.
+* Toeschouwers, wissels en scheidsrechter worden gefilterd op hun plek ten opzichte van het geschatte veld; dat gaat niet altijd goed.
+* Een vaste camera werkt het best. Zoomen of snel pannen verstoort de posities.
+* De AI draait op de processor van je toestel. Op een gewone computer haalt de app ruim anderhalf beeld per seconde (kwaliteit
+  Normaal); telefoons zijn doorgaans trager en ik heb het nog niet op een echte telefoon gemeten. Daarom is er een keuze voor
+  kwaliteit (Snel / Normaal / Nauwkeurig) en voor het stuk van de video, en schat de app vooraf hoe lang het gaat duren.
+* De bal en acties (serve, aanval, blok) worden nog niet herkend; dat staat voor een volgende fase gepland.
+
+## Licenties
+
+ONNX Runtime Web is MIT-gelicenseerd. Het YOLO11-model van Ultralytics valt onder AGPL-3.0: prima voor eigen gebruik en onderzoek;
+voor commercieel gebruik of verspreiding is een licentie van Ultralytics nodig. Alleen de lettertypen komen van Google Fonts; de video
+gaat nergens heen.
