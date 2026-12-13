@@ -59,17 +59,41 @@ function clipped(box, W, H, crop) {
   return c;
 }
 
-/** Afgelegde afstand (m) en snelheid die 95% van de tijd niet overschreden wordt (m/s); onmogelijke sprongen genegeerd. */
+// Afstand en snelheid zijn lastig uit posities die per beeld een halve meter kunnen schommelen (vooral bij verre spelers): opgeteld per beeld
+// geeft dat honderden meters nepafstand. Daarom: extra gladstrijken, daarna stappen van ~0,5 s meten. Een sprong van >9 m/s tussen twee beelden
+// (ID-wissel) knipt de baan in stukken.
+export const STATS_SIGMA_S = 0.5, STATS_STEP_S = 0.5, STATS_GAP_S = 1.2, STATS_MAX_SPEED = 8.5, STATS_JUMP_SPEED = 9.0;
+
+/** Afgelegde afstand (m) en snelheid die 95% van de tijd niet overschreden wordt (m/s); indicatief. ts: tijden, ps: [x, y] per tijd. */
 export function trackDistance(ts, ps) {
   if (ts.length < 3) return [0, 0];
   let dist = 0;
   const sps = [];
+  const segment = (a, b) => {                                   // indices [a, b)
+    if (b - a < 3) return;
+    const t = ts.slice(a, b), sm = smoothPositions(t, ps.slice(a, b), STATS_SIGMA_S);
+    let k = 0;
+    for (let j = 1; j < t.length; j++) {
+      const dt = t[j] - t[k];
+      if (dt < STATS_STEP_S - 1e-6) continue;
+      if (dt <= STATS_GAP_S) {
+        const step = Math.hypot(sm[j][0] - sm[k][0], sm[j][1] - sm[k][1]), sp = step / dt;
+        if (sp < STATS_MAX_SPEED) { dist += step; sps.push(sp); }
+      }
+      k = j;
+    }
+    const tail = t[t.length - 1] - t[k];                          // restant aan het einde van het stuk meetellen
+    if (k < t.length - 1 && tail >= STATS_STEP_S / 2) {
+      const step = Math.hypot(sm[t.length - 1][0] - sm[k][0], sm[t.length - 1][1] - sm[k][1]), sp = step / tail;
+      if (sp < STATS_MAX_SPEED) { dist += step; sps.push(sp); }
+    }
+  };
+  let start = 0;
   for (let i = 1; i < ts.length; i++) {
     const dt = Math.max(ts[i] - ts[i - 1], 1e-3);
-    const step = Math.hypot(ps[i][0] - ps[i - 1][0], ps[i][1] - ps[i - 1][1]);
-    const sp = step / dt;
-    if (sp < 9.0) { dist += step; sps.push(sp); }
+    if (Math.hypot(ps[i][0] - ps[i - 1][0], ps[i][1] - ps[i - 1][1]) / dt >= STATS_JUMP_SPEED) { segment(start, i); start = i; }
   }
+  segment(start, ts.length);
   return [dist, sps.length ? percentile(sps, 95) : 0];
 }
 
@@ -95,6 +119,27 @@ function calWarnings(cal) {
     return ['Veld automatisch geschat uit de spelers (nauwkeurigheid grofweg ±1–2 m, de veldpositie en netlijn zijn een inschatting).', ...(cal.diag?.warnings || [])];
   }
   return cal.warnings || [];
+}
+
+/** Oriëntatiecontrole: de twee teams staan aan weerszijden van het net, dus het verschil tussen hun middelpunten ligt langs de
+ *  lengteas van het veld (x). Ligt het duidelijk langs de breedte (y), dan staat het geschatte veld 90° gedraaid.
+ *  Return 0, 90 of -90 (graden, om het veldmidden). Bewust voorzichtig: alleen bij een sterk en consistent signaal. */
+export function teamAxisRotation(framesOut) {
+  const dxs = [], dys = [], xs = [];
+  for (const f of framesOut) {
+    const g = [[], []];
+    for (const p of f.players) if (p.court && p.in_play && (p.team === 0 || p.team === 1)) { g[p.team].push(p.court); xs.push(p.court[0]); }
+    if (g[0].length < 2 || g[1].length < 2) continue;
+    const c = g.map((a) => [a.reduce((t, q) => t + q[0], 0) / a.length, a.reduce((t, q) => t + q[1], 0) / a.length]);
+    dxs.push(c[1][0] - c[0][0]); dys.push(c[1][1] - c[0][1]);
+  }
+  if (dxs.length < 8) return 0;
+  const dx = median(dxs), dy = median(dys);
+  const across = dxs.filter((x, i) => Math.abs(dys[i]) > 1.5 * Math.abs(x)).length / dxs.length;
+  if (Math.hypot(dx, dy) < 3 || Math.abs(dy) < 2 * Math.abs(dx) || across < 0.75) return 0;
+  // na het draaien wordt de huidige lengte-spreiding de breedte: die moet in een veld van 9 m (plus marge) passen
+  if (percentile(xs, 95) - percentile(xs, 5) > 12) return 0;
+  return dy < 0 ? 90 : -90;
 }
 
 /**
@@ -199,6 +244,15 @@ export function buildResult(raw, settings, preset = null) {
     const fo = framesOut[r.fi];
     const { fi, _pos, _lab, ...rest } = r;
     fo.players.push({ ...rest, team: teams.has(r.id) ? teams.get(r.id) : -1 });
+  }
+
+  // 6b) staat het veld 90° gedraaid? (alleen bij een automatisch geschat veld, zonder kant-en-klare kalibratie)
+  if (!preset && cal && cal0.source === 'auto' && s.autoOrient) {
+    const rot = teamAxisRotation(framesOut);
+    if (rot) {
+      const note = `Het veld is automatisch ${Math.abs(rot)}° gedraaid: de twee teams staan elk aan een kant van het net.`;
+      return buildResult(raw, settings, { source: 'auto', H: mul3(adjustMatrix({ rotDeg: rot }), cal0.H), diag: { ...cal0.diag, auto_rotated_deg: rot, warnings: [...(cal0.diag?.warnings || []), note] } });
+    }
   }
 
   // 7) gladstrijken van de banen (voetjitter) + per speler: afstand/snelheid (indicatief)

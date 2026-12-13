@@ -65,15 +65,53 @@ def _resolve_calibration(dets: list[Det], track_len: dict, cal: CourtCalibration
         return None
 
 
+# Afstand en snelheid zijn lastig uit posities die per beeld een halve meter kunnen schommelen (vooral bij verre spelers): opgeteld per beeld
+# geeft dat honderden meters nepafstand. Daarom: extra gladstrijken, daarna stappen van ~0,5 s meten. Een sprong van >9 m/s tussen twee beelden
+# (ID-wissel) knipt de baan in stukken.
+STATS_SIGMA_S, STATS_STEP_S, STATS_GAP_S, STATS_MAX_SPEED, STATS_JUMP_SPEED = 0.5, 0.5, 1.2, 8.5, 9.0
+
+
 def _track_distance(ts: np.ndarray, ps: np.ndarray) -> tuple[float, float]:
-    """Afgelegde afstand (m) en snelheid die 95% van de tijd niet overschreden wordt (m/s) uit een (al gladgestreken) positiereeks; onmogelijke sprongen genegeerd."""
+    """Afgelegde afstand (m) en snelheid die 95% van de tijd niet overschreden wordt (m/s); indicatief. ps: (N,2) al gladgestreken posities."""
     if len(ts) < 3:
         return 0.0, 0.0
-    dt = np.maximum(np.diff(ts), 1e-3)
-    step = np.linalg.norm(np.diff(ps, axis=0), axis=1)
-    sp = step / dt
-    ok = sp < 9.0
-    return float(step[ok].sum()), float(np.percentile(sp[ok], 95)) if ok.any() else 0.0
+    dist = 0.0
+    sps: list[float] = []
+
+    def segment(a: int, b: int) -> None:
+        nonlocal dist
+        if b - a < 3:
+            return
+        t = ts[a:b]
+        sm = smooth_positions(t, ps[a:b], STATS_SIGMA_S)
+        k = 0
+        for j in range(1, len(t)):
+            dt = t[j] - t[k]
+            if dt < STATS_STEP_S - 1e-6:
+                continue
+            if dt <= STATS_GAP_S:
+                step = float(np.hypot(sm[j][0] - sm[k][0], sm[j][1] - sm[k][1]))
+                sp = step / dt
+                if sp < STATS_MAX_SPEED:
+                    dist += step
+                    sps.append(sp)
+            k = j
+        tail = t[-1] - t[k]                                          # restant aan het einde van het stuk meetellen
+        if k < len(t) - 1 and tail >= STATS_STEP_S / 2:
+            step = float(np.hypot(sm[-1][0] - sm[k][0], sm[-1][1] - sm[k][1]))
+            sp = step / tail
+            if sp < STATS_MAX_SPEED:
+                dist += step
+                sps.append(sp)
+
+    start = 0
+    for i in range(1, len(ts)):
+        dt = max(ts[i] - ts[i - 1], 1e-3)
+        if float(np.hypot(ps[i][0] - ps[i - 1][0], ps[i][1] - ps[i - 1][1])) / dt >= STATS_JUMP_SPEED:
+            segment(start, i)
+            start = i
+    segment(start, len(ts))
+    return dist, float(np.percentile(sps, 95)) if sps else 0.0
 
 
 def build_result(raw: dict, s: Settings, cal: CourtCalibration | None, cal_t: float | None = None) -> dict:

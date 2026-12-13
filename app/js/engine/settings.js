@@ -22,6 +22,7 @@ export const SCHEMA = [
 
   // --- Kalibratie ---
   { name: 'autoCalibrate', type: 'bool', def: true, group: 'Veld', label: 'Veld automatisch schatten', help: 'Schat camerahoek en veld uit de spelers zelf; er hoeven geen punten aangeklikt te worden.', post: true },
+  { name: 'autoOrient', type: 'bool', def: true, group: 'Veld', label: 'Veld draaien op basis van de teams', help: 'Staan de twee teams duidelijk aan weerszijden in de diepte, dan wordt het veld 90° gedraaid zodat het net tussen de teams ligt.', post: true },
   { name: 'personHeightM', type: 'float', def: 1.78, group: 'Veld', label: 'Aangenomen spelerlengte (m)', help: 'Bepaalt de schaal van de automatische schatting.', min: 1.4, max: 2.2, step: 0.01, post: true },
   { name: 'fovDeg', type: 'float', def: 70, group: 'Veld', label: 'Gezichtsveld camera, lange zijde (graden)', help: 'Telefoon-hoofdcamera ≈ 65–75°. Een fout hierin vertekent de afstanden in de diepte.', min: 30, max: 120, step: 1, post: true },
 

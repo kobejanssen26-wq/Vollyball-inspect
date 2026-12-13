@@ -7,7 +7,7 @@ import { buildResult } from '../engine/builder.js';
 import { ADJUST_DEFAULT } from '../engine/settings.js';
 import { seekTo } from '../engine/video.js';
 
-const C = { t: 0, playing: false, raf: 0, dirty: true, pending: null, seeking: false, dragging: false, court: null, heat: null, sparkP: -1, present: '', vboxes: [], inited: false };
+const C = { t: 0, playing: false, raf: 0, dirty: true, pending: null, seeking: false, dragging: false, court: null, heat: null, sparkP: -1, present: '', vboxes: [], inited: false, vkey: '', vvid: null };
 const SPEEDS = [1, 0.5, 0.25, 2];
 
 const colors = () => (S.result && S.result.team_colors) || ['#338ced', '#e76624'];
@@ -29,7 +29,9 @@ export function showResultData({ raw, title }) {
   sc.min = String(v.t0); sc.max = String(Math.max(v.tEnd, v.t0 + 0.1)); sc.value = String(v.t0);
   C.t = v.t0; C.playing = false; C.sparkP = -1; C.present = '';
   S.video.pause(); setPlayIcon();
-  S.video.currentTime = v.t0;
+  // elke keer dat er een nieuw videobeeld klaar is, het scherm opnieuw tekenen (anders blijft het beeld zwart tot je op afspelen tikt)
+  S.video.onseeked = S.video.oncanplay = S.video.onloadeddata = () => { C.dirty = true; };
+  seek(v.t0);
   $('speedBtn').textContent = speedLabel(S.ui.speed);
   setTab('field');
   startLoop();
@@ -116,16 +118,29 @@ function render() {
   }
 }
 
+// Twee lagen: het videobeeld (wordt alleen vervangen als er een nieuw beeld klaar is, dus geen zwart flitsen
+// tijdens het zoeken) en daarboven de vakjes (die elke keer opnieuw getekend worden).
 function drawVideo(players) {
-  const cv = $('videoCanvas'), r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cv = $('videoCanvas'), ov = $('boxCanvas'), r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
   const W = Math.max(10, r.width), H = Math.max(10, r.height);
-  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#070b0f'; ctx.fillRect(0, 0, W, H);
+  const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
   const v = S.video, crop = S.result.crop || [0, 0, v.videoWidth, v.videoHeight];
+  let blank = false;
+  if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; blank = true; }
+  if (ov.width !== pw || ov.height !== ph) { ov.width = pw; ov.height = ph; }
+  // andere video of andere uitsnede: eerst leegmaken, anders blijft er een rand van het vorige beeld staan
+  const vkey = crop.join(',');
+  if (C.vkey !== vkey || C.vvid !== v) { C.vkey = vkey; C.vvid = v; blank = true; }
   const [cx, cy, cw, ch] = crop, sc = Math.min(W / cw, H / ch), dw = cw * sc, dh = ch * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
-  if (v.readyState >= 2) { try { ctx.drawImage(v, cx, cy, cw, ch, ox, oy, dw, dh); } catch (e) { /* beeld nog niet beschikbaar */ } }
+  const vctx = cv.getContext('2d');
+  vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (blank) { vctx.fillStyle = '#070b0f'; vctx.fillRect(0, 0, W, H); }
+  if (v.readyState >= 2 && !v.seeking) {
+    try { vctx.drawImage(v, cx, cy, cw, ch, ox, oy, dw, dh); } catch (e) { /* beeld nog niet beschikbaar */ }
+  }
+  const ctx = ov.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
   C.vboxes = [];
   if (!S.ui.boxes) return;
   const sel = S.ui.selected;
@@ -339,8 +354,8 @@ export function initResult({ onBack, onSettings }) {
     g = null;
   });
   cc.addEventListener('dblclick', () => { C.court.az = null; C.court.el = 50 * Math.PI / 180; C.dirty = true; });
-  $('videoCanvas').addEventListener('click', (e) => {
-    const r = $('videoCanvas').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  $('boxCanvas').addEventListener('click', (e) => {
+    const r = $('boxCanvas').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const hit = C.vboxes.filter((b) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2).sort((a, b) => (a.x2 - a.x1) * (a.y2 - a.y1) - (b.x2 - b.x1) * (b.y2 - b.y1))[0];
     if (hit) select(hit.id); else if (S.ui.selected != null) select(S.ui.selected);
   });

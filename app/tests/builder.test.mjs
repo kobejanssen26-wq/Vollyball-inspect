@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildResult, assignTeams, adjustMatrix, trackDistance } from '../js/engine/builder.js';
+import { buildResult, assignTeams, adjustMatrix, trackDistance, teamAxisRotation } from '../js/engine/builder.js';
 import { apply3 } from '../js/engine/util.js';
 
 const raw = JSON.parse(fs.readFileSync(new URL('./fixtures/demo_raw.json', import.meta.url)));
@@ -59,16 +59,42 @@ test('handmatige veldcorrectie verandert de posities, de kalibratie blijft bewaa
   assert.ok(pb);
 });
 
-test('afstand en p95-snelheid negeren onmogelijke sprongen', () => {
-  const ts = [0, 0.1, 0.2, 0.3, 0.4, 0.5];
-  const ps = [[0, 0], [0.2, 0], [0.4, 0], [10, 0], [10.2, 0], [10.4, 0]];     // sprong van 9,6 m in 0,1 s → genegeerd
+test('afstand en p95-snelheid: gladde stappen van 0,5 s, een sprong knipt de baan', () => {
+  // wandelen met 2 m/s, op t = 1,5 s een sprong van 10 m (ID-wissel), daarna weer 2 m/s
+  const ts = Array.from({ length: 24 }, (_, i) => i * 0.125);
+  const ps = ts.map((t) => [2 * t + (t >= 1.5 ? 10 : 0), 0]);
   const [dist, v95] = trackDistance(ts, ps);
-  assert.ok(Math.abs(dist - 0.8) < 1e-6, String(dist));
-  assert.ok(v95 > 1.9 && v95 < 2.1, String(v95));
+  assert.ok(dist > 4.5 && dist < 6.1, String(dist));
+  assert.ok(v95 > 1.8 && v95 < 2.2, String(v95));
+});
+
+test('afstand: schommelende positie (±0,25 m) levert geen nepafstand op', () => {
+  const ts = Array.from({ length: 160 }, (_, i) => i * 0.125);            // 20 s stilstaan met meetruis
+  const ps = ts.map((t, i) => [5 + (i % 2 ? 0.25 : -0.25), 3 + (i % 3 ? 0.15 : -0.15)]);
+  const [dist, v95] = trackDistance(ts, ps);
+  assert.ok(dist < 4, `afstand ${dist}`);                                  // per beeld opgeteld zou dit ruim 80 m zijn
+  assert.ok(v95 < 0.6, `snelheid ${v95}`);
 });
 
 test('zonder detecties: geen crash, wel waarschuwing', () => {
   const res = buildResult({ video: { width: 640, height: 360 }, processing: {}, frames: [{ i: 0, t: 0, d: [] }, { i: 1, t: 0.1, d: [] }] }, {});
   assert.equal(res.tracks.length, 0);
   assert.ok(res.warnings.some((w) => w.includes('Geen spelers')));
+});
+
+const framesWith = (sep, n = 20) => Array.from({ length: n }, (_, i) => ({ players: [
+  { court: [9 + sep[0] - 0.5, 4 + sep[1] - 0.4 + (i % 3) * 0.1], in_play: true, team: 0 }, { court: [9 + sep[0] + 0.6, 6 + sep[1] * 0.3], in_play: true, team: 0 },
+  { court: [9 - sep[0] + 0.3, 4 - sep[1] + 0.2], in_play: true, team: 1 }, { court: [9 - sep[0] - 0.4, 6 - sep[1] * 0.3 + (i % 2) * 0.1], in_play: true, team: 1 }] }));
+
+test('teamAxisRotation: teams langs de lengteas → niet draaien', () => {
+  assert.equal(teamAxisRotation(framesWith([3.5, 0])), 0);
+});
+test('teamAxisRotation: teams langs de breedteas → 90° draaien, richting volgt de teams', () => {
+  const a = teamAxisRotation(framesWith([0, 3.5])), b = teamAxisRotation(framesWith([0, -3.5]));
+  assert.ok((a === 90 && b === -90) || (a === -90 && b === 90), `${a} ${b}`);
+});
+test('teamAxisRotation: zwak of rommelig signaal → niet draaien', () => {
+  assert.equal(teamAxisRotation(framesWith([0, 1.0])), 0);                 // teams te dicht bij elkaar
+  assert.equal(teamAxisRotation(framesWith([1.0, 2.0])), 0);               // geen duidelijke richting
+  assert.equal(teamAxisRotation(framesWith([0, 3.5], 4)), 0);              // te weinig beelden met beide teams
 });

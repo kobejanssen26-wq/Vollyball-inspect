@@ -7,7 +7,7 @@ const KEY = 'vb.settings.v1';
 const PER_VIDEO = new Set(['crop', 'maxSeconds', 'analysisFps', 'detSize']);
 const TEAM_FIELDS = new Set(['teamColors', 'teamNames', 'teamShirtColors']);
 /** Deze instellingen veranderen de veldschatting zelf; bij de rest blijft de schatting staan. */
-export const CAL_KEYS = new Set(['autoCalibrate', 'personHeightM', 'fovDeg', 'minTrackSeconds']);
+export const CAL_KEYS = new Set(['autoCalibrate', 'autoOrient', 'personHeightM', 'fovDeg', 'minTrackSeconds']);
 
 const GROUPS = [
   ['Veld', 'Veld en schaal', 'Bepaalt hoe het veld uit de spelers geschat wordt.', true],
