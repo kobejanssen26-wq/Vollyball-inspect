@@ -8,18 +8,11 @@ export const SCHEMA = [
   { name: 'maxSeconds', type: 'float', def: 0, group: 'Analyse', label: 'Maximaal aantal seconden (0 = alles)', help: 'Handig om snel te testen.', min: 0, step: 5, post: false },
   { name: 'crop', type: 'list', def: [], group: 'Analyse', label: 'Uitsnede [x, y, breedte, hoogte]', help: 'Voor montages: alleen dit deel van het beeld wordt geanalyseerd.', post: false },
   { name: 'detSize', type: 'int', def: 960, group: 'Analyse', label: 'Detectie-resolutie (lange zijde, px)', help: 'Hoger = betere detectie van kleine/verre spelers, maar trager (640 snel, 960 normaal, 1280 nauwkeurig).', min: 320, max: 1920, step: 32, post: false },
-  { name: 'conf', type: 'float', def: 0.15, group: 'Analyse', label: 'Detectie-confidence (minimum)', help: 'Laagste score die de detector doorgeeft aan de tracker.', min: 0.01, max: 0.99, step: 0.01, post: false },
-  { name: 'iou', type: 'float', def: 0.5, group: 'Analyse', label: 'NMS IoU', help: '', min: 0.1, max: 0.95, step: 0.05, post: false },
-  { name: 'minBoxHeightPx', type: 'int', def: 25, group: 'Analyse', label: 'Minimale hoogte spelerbox (px)', help: 'Kleinere boxen worden genegeerd.', min: 1, post: false },
+  { name: 'conf', type: 'float', def: 0.1, group: 'Analyse', label: 'Detectie-confidence (minimum)', help: 'Laagste score waarmee een persoon wordt bewaard. De AI beoordeelt later zelf wie een speler is, dus laag is goed.', min: 0.01, max: 0.99, step: 0.01, post: false },
+  { name: 'iou', type: 'float', def: 0.55, group: 'Analyse', label: 'NMS IoU', help: '', min: 0.1, max: 0.95, step: 0.05, post: false },
+  { name: 'minBoxHeightPx', type: 'int', def: 20, group: 'Analyse', label: 'Minimale hoogte spelerbox (px)', help: 'Kleinere boxen worden genegeerd.', min: 1, post: false },
+  { name: 'autoZoom', type: 'bool', def: true, group: 'Analyse', label: 'Automatisch inzoomen op het speelgebied', help: 'De AI zoekt eerst waar gespeeld wordt (publiek en bank vallen buiten beeld) en zoomt daar op in, zodat spelers beter gevonden worden.', post: false },
   { name: 'stabilizeCamera', type: 'bool', def: true, group: 'Analyse', label: 'Camerabeweging volgen', help: 'Volgt de achtergrond zodat het bovenaanzicht stabiel blijft als de camera beweegt of pant.', post: false },
-
-  // --- Tracking (ByteTrack) ---
-  { name: 'trackHighThresh', type: 'float', def: 0.3, group: 'Tracking', label: 'Tracker: hoge drempel', help: 'Detecties boven deze score starten/updaten tracks.', min: 0.01, max: 0.99, step: 0.01, post: false },
-  { name: 'trackLowThresh', type: 'float', def: 0.15, group: 'Tracking', label: 'Tracker: lage drempel', help: 'Tweede associatieronde voor zwakke detecties (occlusie).', min: 0.01, max: 0.99, step: 0.01, post: false },
-  { name: 'newTrackThresh', type: 'float', def: 0.4, group: 'Tracking', label: 'Tracker: nieuwe-track drempel', help: 'Hoger = minder spook-tracks.', min: 0.01, max: 0.99, step: 0.01, post: false },
-  { name: 'trackBufferSeconds', type: 'float', def: 1.5, group: 'Tracking', label: 'Tracker: geheugen (seconden)', help: 'Hoe lang een verdwenen speler wordt onthouden (occlusie).', min: 0.1, max: 10, step: 0.1, post: false },
-  { name: 'matchThresh', type: 'float', def: 0.8, group: 'Tracking', label: 'Tracker: match-drempel', help: '', min: 0.1, max: 0.99, step: 0.05, post: false },
-  { name: 'minTrackSeconds', type: 'float', def: 0.5, group: 'Tracking', label: 'Minimale tracklengte (seconden)', help: 'Kortere tracks worden als ruis verwijderd.', min: 0.1, max: 5, step: 0.1, post: true },
 
   // --- Kalibratie ---
   { name: 'autoCalibrate', type: 'bool', def: true, group: 'Veld', label: 'Veld automatisch schatten', help: 'Schat camerahoek en veld uit de spelers zelf; er hoeven geen punten aangeklikt te worden.', post: true },
@@ -30,6 +23,7 @@ export const SCHEMA = [
   // --- Spelerfiltering ---
   { name: 'courtMarginM', type: 'float', def: 1.5, group: 'Filter', label: 'Marge buiten het veld (m)', help: 'Personen verder dan dit buiten het veld (publiek, bank, scheids) worden weggefilterd.', min: 0, max: 10, step: 0.5, post: true },
   { name: 'filterOutsideCourt', type: 'bool', def: true, group: 'Filter', label: 'Filter personen buiten het veld', help: '', post: true },
+  { name: 'minTrackSeconds', type: 'float', def: 0.5, group: 'Filter', label: 'Minimale tracklengte (seconden)', help: 'Kortere trajecten worden als ruis verwijderd.', min: 0.1, max: 5, step: 0.1, post: true },
   { name: 'maxPlayersPerTeam', type: 'int', def: 6, group: 'Filter', label: 'Maximaal aantal spelers per team (info)', help: 'Alleen gebruikt voor waarschuwingen.', min: 1, max: 12, post: true },
 
   // --- Teams ---

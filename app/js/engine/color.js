@@ -20,17 +20,14 @@ function medianOf(a, n) {
   return n % 2 ? s[(n - 1) >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2;
 }
 
-/**
- * img: {data: RGBA-bytes, width, height}; box [x1,y1,x2,y2] in pixels van `img`.
- * Rompgebied: 15–55% van de boxhoogte, middelste 50% van de breedte. Return [L, a, b] of null (te klein).
- */
-export function torsoColorLab(img, box) {
+/** Mediane Lab-kleur van een deel van de box: fy0–fy1 = deel van de boxhoogte, fx = deel van de breedte aan elke kant dat wordt weggelaten. */
+export function regionColorLab(img, box, fy0, fy1, fx = 0.25) {
   const [x1, y1, x2, y2] = box;
   const w = x2 - x1, h = y2 - y1;
   if (w < 6 || h < 12) return null;
   const W = img.width, H = img.height;
-  const cx1 = Math.floor(Math.max(0, x1 + w * 0.25)), cx2 = Math.floor(Math.min(W, x2 - w * 0.25));
-  const cy1 = Math.floor(Math.max(0, y1 + h * 0.15)), cy2 = Math.floor(Math.min(H, y1 + h * 0.55));
+  const cx1 = Math.floor(Math.max(0, x1 + w * fx)), cx2 = Math.floor(Math.min(W, x2 - w * fx));
+  const cy1 = Math.floor(Math.max(0, y1 + h * fy0)), cy2 = Math.floor(Math.min(H, y1 + h * fy1));
   if (cx2 - cx1 < 2 || cy2 - cy1 < 2) return null;
   const n = (cx2 - cx1) * (cy2 - cy1);
   const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n);
@@ -43,3 +40,12 @@ export function torsoColorLab(img, box) {
   }
   return [medianOf(L, k), medianOf(A, k), medianOf(B, k)];
 }
+
+/**
+ * img: {data: RGBA-bytes, width, height}; box [x1,y1,x2,y2] in pixels van `img`.
+ * Rompgebied: 15–55% van de boxhoogte, middelste 50% van de breedte. Return [L, a, b] of null (te klein).
+ */
+export function torsoColorLab(img, box) { return regionColorLab(img, box, 0.15, 0.55, 0.25); }
+
+/** Kleur van het onderlichaam (korte broek / benen): 55–80% van de boxhoogte. Helpt om spelers uit elkaar te houden. */
+export function legColorLab(img, box) { return regionColorLab(img, box, 0.55, 0.8, 0.25); }

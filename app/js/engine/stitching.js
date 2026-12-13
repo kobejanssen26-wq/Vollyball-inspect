@@ -26,11 +26,16 @@ export function summarize(id, ts, ps, color, k = 4) {
 export function colorDistance(a, b) {
   if (!a || !b) return null;
   const d0 = a[0] - b[0], d1 = a[1] - b[1], d2 = a[2] - b[2];
-  return Math.sqrt((0.4 * d0) ** 2 + d1 * d1 + d2 * d2);     // lichtheid weegt minder (schaduw/belichting)
+  const torso = Math.sqrt((0.4 * d0) ** 2 + d1 * d1 + d2 * d2);     // lichtheid weegt minder (schaduw/belichting)
+  if (a.length >= 6 && b.length >= 6) {                              // romp + broek/benen: gemiddelde van beide
+    const e0 = a[3] - b[3], e1 = a[4] - b[4], e2 = a[5] - b[5];
+    return 0.5 * (torso + Math.sqrt((0.3 * e0) ** 2 + e1 * e1 + e2 * e2));
+  }
+  return torso;
 }
 
 /** Return {oud id: nieuw id}. unitM = meter per positie-eenheid (1 bij meters, ~1.78 bij lichaamslengtes). */
-export function stitch(tracks, unitM = 1.0, { maxGapS = 3.0, colorMax = 28.0, tolM = 1.2, vmaxMs = 4.0, maxCost = 2.4 } = {}) {
+export function stitch(tracks, unitM = 1.0, { maxGapS = 3.0, colorMax = 28.0, tolM = 1.2, vmaxMs = 4.0, maxCost = 2.4, margin = 0 } = {}) {
   const tol = tolM / unitM, vmax = vmaxMs / unitM;
   const cands = [];
   for (let i = 0; i < tracks.length; i++) {
@@ -54,8 +59,23 @@ export function stitch(tracks, unitM = 1.0, { maxGapS = 3.0, colorMax = 28.0, to
     }
   }
   cands.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
+  // Dubbelzinnige koppelingen (margin > 0): als twee fragmenten die tegelijk bestaan (dus verschillende personen) bijna even goed
+  // op hetzelfde vervolg (of voorganger) passen, weten we niet wie wie is. Dan koppelen we geen van beide, zodat een speler liever
+  // een nieuw nummer krijgt dan dat twee spelers stiekem van nummer ruilen.
+  const ambiguous = new Set();
+  if (margin > 0) {
+    const overlap = (a, b) => tracks[a].t0 < tracks[b].t1 && tracks[b].t0 < tracks[a].t1;
+    const byJ = new Map(), byI = new Map();
+    cands.forEach((c, k) => { (byJ.get(c[2]) || byJ.set(c[2], []).get(c[2])).push(k); (byI.get(c[1]) || byI.set(c[1], []).get(c[1])).push(k); });
+    cands.forEach((c, k) => {
+      for (const k2 of byJ.get(c[2])) if (k2 !== k && cands[k2][1] !== c[1] && overlap(cands[k2][1], c[1]) && Math.abs(cands[k2][0] - c[0]) < margin) { ambiguous.add(k); break; }
+      if (!ambiguous.has(k)) for (const k2 of byI.get(c[1])) if (k2 !== k && cands[k2][2] !== c[2] && overlap(cands[k2][2], c[2]) && Math.abs(cands[k2][0] - c[0]) < margin) { ambiguous.add(k); break; }
+    });
+  }
   const succ = new Map(), pred = new Map();
-  for (const [, i, j] of cands) {
+  for (let k = 0; k < cands.length; k++) {
+    const [, i, j] = cands[k];
+    if (ambiguous.has(k)) continue;
     if (succ.has(i) || pred.has(j)) continue;
     let tail = j;                                                 // voorkom een cykel
     while (succ.has(tail)) tail = succ.get(tail);

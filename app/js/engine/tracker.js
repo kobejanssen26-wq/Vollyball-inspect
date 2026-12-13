@@ -103,10 +103,26 @@ const iou = (a, b) => { // [x1,y1,x2,y2]
 };
 const iouDistance = (A, B) => A.map((a) => B.map((b) => 1 - iou(a.tlbr(), b.tlbr())));
 const fuseScore = (cost, dets) => cost.map((r) => r.map((c, j) => 1 - (1 - c) * dets[j].score));
+/** Straf voor een ander uiterlijk (alleen als beide kleuren kennen). appW = gewicht. */
+const withAppearance = (cost, tracks, dets, appW) => (appW > 0 ? cost.map((r, i) => r.map((c, j) => { const d = appearanceDist(tracks[i].feat, dets[j].feat); return d === null ? c : c + appW * d; })) : cost);
+
+/** Verschil in uiterlijk (0 = gelijk, 1 = heel anders) uit romp- en broekkleur; null als er geen kleur is. */
+function appearanceDist(a, b) {
+  if (!a || !b) return null;
+  let s = 0, n = 0;
+  if (a[0] && b[0]) { s += Math.hypot(0.4 * (a[0][0] - b[0][0]), a[0][1] - b[0][1], a[0][2] - b[0][2]); n++; }
+  if (a[1] && b[1]) { s += 0.8 * Math.hypot(0.25 * (a[1][0] - b[1][0]), a[1][1] - b[1][1], a[1][2] - b[1][2]); n++; }
+  return n ? Math.min(1, s / n / 45) : null;
+}
+const blendFeat = (old, nw, k = 0.25) => {
+  if (!nw) return old;
+  if (!old) return nw;
+  return [0, 1].map((i) => (old[i] && nw[i] ? old[i].map((v, c) => v + k * (nw[i][c] - v)) : old[i] || nw[i]));
+};
 
 class STrack {
-  constructor(tlbr, score, detIdx = -1) {
-    this.detIdx = detIdx;
+  constructor(tlbr, score, detIdx = -1, feat = null) {
+    this.detIdx = detIdx; this.feat = feat;
     const w = tlbr[2] - tlbr[0], h = tlbr[3] - tlbr[1];
     this.measure = [tlbr[0] + w / 2, tlbr[1] + h / 2, w / Math.max(h, 1e-6), h];
     this.score = score; this.mean = null; this.cov = null; this.state = NEW; this.isActivated = false; this.trackId = 0; this.frameId = 0; this.startFrame = 0; this.len = 0;
@@ -121,12 +137,12 @@ class STrack {
   }
   reActivate(kf, nt, frameId) {
     const s = kf.update(this.mean, this.cov, nt.measure); this.mean = s.mean; this.cov = s.cov;
-    this.len = 0; this.state = TRACKED; this.isActivated = true; this.frameId = frameId; this.score = nt.score; this.detIdx = nt.detIdx;
+    this.len = 0; this.state = TRACKED; this.isActivated = true; this.frameId = frameId; this.score = nt.score; this.detIdx = nt.detIdx; this.feat = blendFeat(this.feat, nt.feat);
   }
   update(kf, nt, frameId) {
     this.frameId = frameId; this.len++;
     const s = kf.update(this.mean, this.cov, nt.measure); this.mean = s.mean; this.cov = s.cov;
-    this.state = TRACKED; this.isActivated = true; this.score = nt.score; this.detIdx = nt.detIdx;
+    this.state = TRACKED; this.isActivated = true; this.score = nt.score; this.detIdx = nt.detIdx; this.feat = blendFeat(this.feat, nt.feat);
   }
   predict(kf) { if (this.state !== TRACKED) this.mean[7] = 0; const s = kf.predict(this.mean, this.cov); this.mean = s.mean; this.cov = s.cov; }
 }
@@ -137,7 +153,7 @@ export class ByteTracker {
    */
   constructor(o = {}) {
     const fps = o.fps || 30;
-    this.high = o.highThresh ?? 0.3; this.low = o.lowThresh ?? 0.15; this.newT = o.newThresh ?? 0.4; this.matchT = o.matchThresh ?? 0.8;
+    this.appW = o.appearanceWeight ?? 0; this.high = o.highThresh ?? 0.3; this.low = o.lowThresh ?? 0.15; this.newT = o.newThresh ?? 0.4; this.matchT = o.matchThresh ?? 0.8;
     this.maxLost = Math.max(1, Math.round((o.bufferSeconds ?? 1.5) * fps));
     this.kf = new KalmanFilter(Math.min(8, Math.max(1, 30 / fps)));
     this.tracked = []; this.lost = []; this.removed = []; this.frameId = 0; this._id = 0;
@@ -148,7 +164,7 @@ export class ByteTracker {
   update(dets) {
     this.frameId++;
     const f = this.frameId, kf = this.kf;
-    const all = dets.map((d, i) => new STrack([d.x1, d.y1, d.x2, d.y2], d.conf, i));
+    const all = dets.map((d, i) => new STrack([d.x1, d.y1, d.x2, d.y2], d.conf, i, d.feat || null));
     const hi = all.filter((t) => t.score >= this.high), lo = all.filter((t) => t.score > this.low && t.score < this.high);
     const activated = [], refind = [], lost = [], removed = [];
 
@@ -158,7 +174,7 @@ export class ByteTracker {
     pool.forEach((t) => t.predict(kf));
 
     // 1) hoge detecties ↔ pool
-    let cost = fuseScore(iouDistance(pool, hi), hi);
+    let cost = withAppearance(fuseScore(iouDistance(pool, hi), hi), pool, hi, this.appW);
     let r = linearAssignment(cost, this.matchT, pool.length, hi.length);
     for (const [it, id] of r.matches) { const t = pool[it]; if (t.state === TRACKED) { t.update(kf, hi[id], f); activated.push(t); } else { t.reActivate(kf, hi[id], f); refind.push(t); } }
     let uTrack = r.uA, uDet = r.uB;
@@ -172,7 +188,7 @@ export class ByteTracker {
 
     // 3) onbevestigde tracks ↔ overgebleven hoge detecties
     const detLeft = uDet.map((i) => hi[i]);
-    cost = fuseScore(iouDistance(unconfirmed, detLeft), detLeft);
+    cost = withAppearance(fuseScore(iouDistance(unconfirmed, detLeft), detLeft), unconfirmed, detLeft, this.appW);
     r = linearAssignment(cost, 0.7, unconfirmed.length, detLeft.length);
     for (const [it, id] of r.matches) { unconfirmed[it].update(kf, detLeft[id], f); activated.push(unconfirmed[it]); }
     for (const it of r.uA) { unconfirmed[it].state = REMOVED; removed.push(unconfirmed[it]); }

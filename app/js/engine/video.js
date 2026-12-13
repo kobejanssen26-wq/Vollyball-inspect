@@ -81,18 +81,29 @@ export function seekTo(v, t, timeout = 6000) {
   });
 }
 
-/** Bron voor runAnalysis: levert de uitsnede van het beeld op tijdstip t, geschaald naar de detectieresolutie. */
+/** Bron voor runAnalysis: levert een uitsnede van het beeld op tijdstip t, geschaald naar dw × dh (view = {crop, dw, dh}). */
 export function makeVideoSource(v) {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const canvases = new Map();
+  const canvasFor = (dw, dh) => {
+    const key = `${dw}x${dh}`;
+    let e = canvases.get(key);
+    if (!e) {
+      const canvas = document.createElement('canvas');
+      canvas.width = dw; canvas.height = dh;
+      e = { canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }) };
+      canvases.set(key, e);
+      if (canvases.size > 6) canvases.delete(canvases.keys().next().value);
+    }
+    return e;
+  };
   return {
-    width: v.videoWidth, height: v.videoHeight, duration: v.duration, canvas,
-    async frame(t, plan) {
+    width: v.videoWidth, height: v.videoHeight, duration: v.duration,
+    async frame(t, view) {
       await seekTo(v, t);
-      if (canvas.width !== plan.dw || canvas.height !== plan.dh) { canvas.width = plan.dw; canvas.height = plan.dh; }
-      const [cx, cy, cw, ch] = plan.crop;
-      ctx.drawImage(v, cx, cy, cw, ch, 0, 0, plan.dw, plan.dh);
-      const id = ctx.getImageData(0, 0, plan.dw, plan.dh);
+      const { ctx } = canvasFor(view.dw, view.dh);
+      const [cx, cy, cw, ch] = view.crop;
+      ctx.drawImage(v, cx, cy, cw, ch, 0, 0, view.dw, view.dh);
+      const id = ctx.getImageData(0, 0, view.dw, view.dh);
       return { img: { data: id.data, width: id.width, height: id.height }, t: v.currentTime };
     },
   };
