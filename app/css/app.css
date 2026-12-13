@@ -71,9 +71,9 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: #eaf0f6; }
 .home-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 18px var(--gut) calc(24px + var(--safe-b)); display: flex; flex-direction: column; gap: 18px; max-width: 760px; width: 100%; margin: 0 auto; }
 .brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-display); font-weight: 800; font-size: 22px; letter-spacing: .04em; text-transform: uppercase; }
 .brand svg { width: 28px; height: 28px; }
-.hero { position: relative; border-radius: 18px; overflow: hidden; background: var(--free); aspect-ratio: 16 / 9; border: 1px solid var(--line); }
-.hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.hero .badge { position: absolute; left: 10px; top: 10px; }
+.hero { position: relative; border-radius: 18px; overflow: hidden; background: var(--free); aspect-ratio: 16 / 10; border: 1px solid var(--line); display: flex; flex-direction: column; }
+.hero .badge { flex: none; margin: 10px 0 0 10px; align-self: flex-start; }
+.hero canvas { flex: 1 1 0; min-height: 0; width: 100%; display: block; }
 .display { font-family: var(--font-display); font-weight: 800; text-transform: uppercase; letter-spacing: .01em; line-height: .95; }
 .hero-title { font-size: clamp(40px, 11vw, 64px); }
 .lead { color: var(--ink-2); font-size: 16px; max-width: 52ch; }
@@ -230,6 +230,14 @@ details.tips ul { margin: 0; padding: 0 16px 16px 34px; display: grid; gap: 8px;
   .res-main.focus > .stage-video { display: none; }
 }
 @media (min-width: 900px) and (min-height: 520px) { #focusToggle { display: none; } }
+/* startscherm op een breed scherm: voorbeeld links, tekst en knoppen rechts */
+@media (min-width: 900px) and (min-height: 520px) {
+  .home-wrap { max-width: 1080px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); column-gap: 44px; row-gap: 18px; align-content: center; }
+  .home-wrap > .brand { grid-column: 1 / -1; }
+  .home-wrap > .hero { grid-column: 1; grid-row: 2 / span 5; align-self: center; }
+  .home-wrap > :nth-child(n+3) { grid-column: 2; }
+  .hero-title { font-size: clamp(40px, 4.2vw, 58px); }
+}
 .team-row { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: center; }
 .team-row.two { grid-template-columns: 1fr 1fr; }
 .shirt { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; }

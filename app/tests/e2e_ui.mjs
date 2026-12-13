@@ -1,6 +1,6 @@
 // End-to-end test van de hele interface op telefoonformaat (headless Chromium): start → voorbeeld → 2D/3D → statistiek → betrouwbaarheid,
 // en optioneel een eigen analyse van de voorbeeldvideo. Maakt schermafbeeldingen.
-// Gebruik:  E2E_OUT=<map> node app/tests/e2e_ui.mjs [--analyze] [--wide] [--len=10] [--quality=fast]
+// Gebruik:  E2E_OUT=<map> node app/tests/e2e_ui.mjs [--analyze] [--wide] [--vp=390x780] [--len=30] [--start=8] [--quality=fast]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -20,9 +20,10 @@ const ORIGIN = 'http://app.test';
 const demoVideo = path.resolve(appDir, 'sample', 'demo.mp4');
 
 const wide = has('wide');
+const [vpW, vpH] = (flag('vp', '390x780')).split('x').map(Number);          // telefoonformaat, bv. --vp=375x667
 const browser = await chromium.launch();
 const ctx = await browser.newContext(wide ? { viewport: { width: 1280, height: 760 }, deviceScaleFactor: 1 }
-  : { viewport: { width: 390, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  : { viewport: { width: vpW, height: vpH }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 const page = await ctx.newPage();
 const problems = [];
 page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) { const t = m.text(); if (!/fonts\.g|ERR_|Failed to load resource/.test(t)) problems.push(`[${m.type()}] ${t.slice(0, 300)}`); } });
@@ -137,6 +138,16 @@ if (has('analyze')) {
   await page.click('.tabbar button[data-tab="quality"]');
   await page.waitForTimeout(300);
   await shot('24_eigen_betrouwbaarheid');
+
+  step('opnieuw analyseren onthoudt de keuzes');
+  const before = { range: (await text('#rangeLbl')) };
+  await page.click('#reanalyze');
+  await page.waitForSelector('#v-prepare:not([hidden])');
+  await page.waitForTimeout(1200);
+  const again = { range: await text('#rangeLbl'), quality: await page.locator('#qualitySeg button[aria-pressed="true"]').innerText(), len: await page.locator('#lengthSeg button[aria-pressed="true"]').innerText() };
+  console.log('  na opnieuw:', JSON.stringify(again));
+  if (flag('start', null) !== null && !/^0:0[1-9]|^0:[1-5]\d|^[1-9]:/.test(again.range)) problems.push(`[test] beginpunt niet onthouden: ${again.range}`);
+  await shot('25_opnieuw_voorbereiden');
 }
 
 console.log(`\nproblemen in de browser: ${problems.length}`);
