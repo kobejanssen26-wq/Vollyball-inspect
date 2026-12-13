@@ -66,14 +66,14 @@ def _resolve_calibration(dets: list[Det], track_len: dict, cal: CourtCalibration
 
 
 def _track_distance(ts: np.ndarray, ps: np.ndarray) -> tuple[float, float]:
-    """Afgelegde afstand (m) en piekssnelheid (m/s) uit een (al gladgestreken) positiereeks; onmogelijke sprongen genegeerd."""
+    """Afgelegde afstand (m) en snelheid die 95% van de tijd niet overschreden wordt (m/s) uit een (al gladgestreken) positiereeks; onmogelijke sprongen genegeerd."""
     if len(ts) < 3:
         return 0.0, 0.0
     dt = np.maximum(np.diff(ts), 1e-3)
     step = np.linalg.norm(np.diff(ps, axis=0), axis=1)
     sp = step / dt
     ok = sp < 9.0
-    return float(step[ok].sum()), float(sp[ok].max()) if ok.any() else 0.0
+    return float(step[ok].sum()), float(np.percentile(sp[ok], 95)) if ok.any() else 0.0
 
 
 def build_result(raw: dict, s: Settings, cal: CourtCalibration | None, cal_t: float | None = None) -> dict:
