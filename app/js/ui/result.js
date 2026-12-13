@@ -6,8 +6,10 @@ import { playersAt, trailOf, heatmap, fmtTime, buildView, meanPositions, frameIn
 import { buildResult } from '../engine/builder.js';
 import { ADJUST_DEFAULT } from '../engine/settings.js';
 import { seekTo } from '../engine/video.js';
+import { detectActions, ACTION_LABEL, ACTION_COLOR } from '../engine/actions.js';
+import { buildAvatars, figureAt } from '../engine/avatar.js';
 
-const C = { t: 0, playing: false, raf: 0, dirty: true, pending: null, seeking: false, dragging: false, court: null, heat: null, sparkP: -1, present: '', vboxes: [], inited: false, vkey: '', vvid: null };
+const C = { t: 0, playing: false, raf: 0, dirty: true, pending: null, seeking: false, dragging: false, court: null, heat: null, sparkP: -1, present: '', vboxes: [], inited: false, vkey: '', vvid: null, evKey: '' };
 const SPEEDS = [1, 0.5, 0.25, 2];
 const OTHER_LABEL = { statisch: 'geen speler (stil)', buiten: 'buiten het veld', voorwerp: 'voorwerp' };
 
@@ -57,8 +59,54 @@ export function rebuild({ reuseCal = false } = {}) {
   S.view = buildView(S.result);
   S.view.means = meanPositions(S.view, S.view.t0, S.view.tEnd);
   if (S.ui.selected != null && !S.view.tracks.has(S.ui.selected)) S.ui.selected = null;
-  buildStrip(); renderStats(); renderQuality(); renderBadge();
+  buildMotion();
+  buildStrip(); renderStats(); renderQuality(); renderBadge(); renderEvents();
   C.dirty = true; C.sparkP = -1;
+}
+
+// ---------------------------------------------------------------- bewegingen (houding → figuren en herkende handelingen)
+function buildMotion() {
+  S.motion = null;
+  const pose = S.raw && S.raw.pose;
+  if (!pose || !pose.frames || !Object.keys(pose.frames).length) return;
+  try {
+    const act = detectActions(S.result, pose);
+    const avatars = buildAvatars(S.result, pose, act.series);                      // dezelfde (licht gladgestreken) reeks: pieken van een smash blijven zichtbaar
+    const span = Math.max(0.1, S.view.tEnd - S.view.t0);
+    S.motion = { events: act.events, avatars, marks: act.events.map((e) => ({ p: (e.t - S.view.t0) / span, color: ACTION_COLOR[e.type] })) };
+  } catch (e) { console.error('bewegingen herkennen mislukt', e); }
+}
+
+/** Hoe nadrukkelijk een herkende handeling nu getoond wordt (0 = niet, 1 = volledig): kort ervoor erin, daarna rustig eruit. */
+const eventK = (e, t) => clamp((t - (e.t0 - 0.3)) / 0.15, 0, 1) * clamp((e.t1 + 0.9 - t) / 0.5, 0, 1);
+
+function renderEvents() {
+  const el = $('evStrip');
+  el.replaceChildren();
+  C.evKey = '';
+  const m = S.motion;
+  if (!m) {
+    // een analyse zonder houdingen (oudere versie, of de stap is overgeslagen): leg uit waarom de figuren stilstaan
+    el.hidden = !(S.raw && !S.raw.pose && S.settings.poses !== false && !S.videoIsDemo);
+    if (!el.hidden) el.append(h('span', { class: 'hint' }, 'Zonder houdingen staan de 3D-figuren stil. Kies bij het tabblad Betrouwbaarheid “Opnieuw analyseren” om armen, sprongen en bewegingen te zien.'));
+    return;
+  }
+  el.hidden = false;
+  if (!m.events.length) { el.append(h('span', { class: 'hint' }, 'Geen smash, blok, service of set herkend in dit fragment.')); return; }
+  el.append(h('button', { class: 'evchip zoomchip', id: 'zoomToggle', type: 'button', 'aria-pressed': String(S.ui.autoZoom), title: 'In 3D inzoomen op de speler van een herkende beweging', onclick: (e) => { S.ui.autoZoom = !S.ui.autoZoom; e.currentTarget.setAttribute('aria-pressed', String(S.ui.autoZoom)); C.dirty = true; } }, h('b', {}, 'ZOOM'), h('span', {}, 'op actie')));
+  m.events.forEach((e, i) => el.append(h('button', { class: 'evchip', type: 'button', 'data-i': i, style: `--c: ${ACTION_COLOR[e.type]}`, title: `${ACTION_LABEL[e.type]} van nummer ${e.id}, ${Math.round(e.conf * 100)}% zeker`, onclick: () => gotoEvent(e) },
+    h('i'), h('b', {}, ACTION_LABEL[e.type]), h('span', {}, `#${e.id} · ${fmtClock(e.t)}`))));
+  syncZoomBtn();
+}
+
+/** De zoomknop in de lijst met bewegingen heeft alleen in 3D zin. */
+function syncZoomBtn() { const b = $('zoomToggle'); if (b) b.hidden = S.ui.mode !== '3d'; }
+
+function gotoEvent(e) {
+  if (S.ui.selected !== e.id && S.view.tracks.has(e.id)) select(e.id);
+  if (S.ui.mode !== '3d') { S.ui.mode = '3d'; $$('#modeSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.mode === '3d'))); syncZoomBtn(); }
+  seek(Math.max(S.view.t0, e.t0 - 0.5));
+  C.dirty = true;
 }
 
 // ---------------------------------------------------------------- afspelen
@@ -111,24 +159,83 @@ function scene(players) {
   if (sel != null) { const tr = S.view.tracks.get(sel); if (tr) trails.push({ id: sel, team: tr.team, pts: trailOf(S.view, sel, C.t, 3.0) }); }
   else if (S.ui.trails) for (const p of players) trails.push({ id: p.id, team: p.team, pts: trailOf(S.view, p.id, C.t, 1.6) });
   const means = sel != null && S.view.means.has(sel) ? new Map([[sel, S.view.means.get(sel)]]) : null;
-  return { players, selected: sel, colors: colors(), trails, hulls: S.ui.hulls, showIds: true, means };
+  const sc = { players, selected: sel, colors: colors(), trails, hulls: S.ui.hulls, showIds: true, means };
+  if (S.ui.mode === '3d') {
+    sc.hud = { speed: S.ui.speed, clock: fmtTime(C.t) };
+    const m = S.motion;
+    if (m) {
+      sc.figures = new Map();
+      for (const p of players) { const av = m.avatars.get(p.id); const f = av && figureAt(av, C.t); if (f) sc.figures.set(p.id, f); }
+      sc.active = new Map();
+      let best = null;
+      for (const e of m.events) {
+        const k = eventK(e, C.t);
+        if (k <= 0) continue;
+        const prev = sc.active.get(e.id);
+        if (!prev || k > prev.k) sc.active.set(e.id, { type: e.type, conf: e.conf, k });
+        if (!best || k * e.conf > best.k * best.conf) best = { type: e.type, id: e.id, conf: e.conf, k, teamName: teamName(e.team) };
+      }
+      sc.banner = best;
+    }
+  }
+  return sc;
+}
+
+/** Camera in 3D: zoomt rustig in op de speler van een herkende beweging (zodat je de armen en de sprong ziet) en daarna weer uit. */
+function updateZoom(sc) {
+  const cr = C.court, now = performance.now(), dt = Math.min(0.1, (now - (C.zoomT || now)) / 1000);
+  C.zoomT = now;
+  let tz = 1, tf = null;
+  const b = sc.banner;
+  if (S.ui.mode === '3d' && S.ui.autoZoom && b && b.k > 0.3) {
+    const p = sc.players.find((q) => q.id === b.id);
+    if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+      const base = cr._camera().ppm(p.x, p.y) / (cr.zoom || 1);                       // pixels per meter zonder zoom
+      tz = clamp(84 / (1.8 * Math.max(4, base)), 1.25, 2.0);
+      tf = [p.x, p.y];
+    }
+  }
+  if (tf) cr.focus = cr.focus && cr.zoom > 1.02 ? [cr.focus[0] + (tf[0] - cr.focus[0]) * Math.min(1, dt * 8), cr.focus[1] + (tf[1] - cr.focus[1]) * Math.min(1, dt * 8)] : tf;
+  const a = 1 - Math.exp(-dt * 7);
+  cr.zoom += (tz - cr.zoom) * a;
+  if (Math.abs(tz - cr.zoom) < 0.01) cr.zoom = tz;
+  else C.dirty = true;                                                                   // blijf tekenen tot de camera er is
+  if (cr.zoom <= 1.001 && !tf) { cr.zoom = 1; cr.focus = null; }
 }
 
 function render() {
   const players = playersAt(S.view, C.t);
   C.court.mode = S.ui.mode;
-  C.court.draw(scene(players));
+  const sc = scene(players);
+  updateZoom(sc);
+  C.court.draw(sc);
   drawVideo(players);
   $('timeNow').textContent = fmtTime(C.t);                       // de eigen tijd van de video, zodat je het moment makkelijk terugvindt
   if (!C.dragging) $('scrub').value = String(C.t);
   const prog = (C.t - S.view.t0) / Math.max(0.1, S.view.tEnd - S.view.t0);
-  if (Math.abs(prog - C.sparkP) > 0.003) { C.sparkP = prog; drawSparkline($('sparkCanvas'), S.view.activity, prog); }
+  if (Math.abs(prog - C.sparkP) > 0.003) { C.sparkP = prog; drawSparkline($('sparkCanvas'), S.view.activity, prog, S.motion ? S.motion.marks : null); }
+  if (S.motion) markActiveEvent();
   const key = players.map((p) => p.id).join(',');
   if (key !== C.present) {
     C.present = key;
     const here = new Set(players.map((p) => p.id));
     $$('#strip .pchip').forEach((b) => b.classList.toggle('gone', !here.has(Number(b.dataset.id))));
   }
+}
+
+/** Markeert in de lijst met herkende bewegingen de handeling die nu in beeld is. */
+function markActiveEvent() {
+  const idx = [];
+  S.motion.events.forEach((e, i) => { if (C.t >= e.t0 - 0.3 && C.t <= e.t1 + 0.9) idx.push(i); });
+  const key = idx.join(',');
+  if (key === C.evKey) return;
+  C.evKey = key;
+  const on = new Set(idx);
+  $$('#evStrip .evchip').forEach((b) => b.classList.toggle('on', on.has(Number(b.dataset.i))));
+  const first = $$('#evStrip .evchip').find((b) => b.classList.contains('on'));
+  const bar = $('evStrip');
+  // alleen de lijst zelf zijwaarts schuiven (scrollIntoView zou op een telefoon de hele pagina laten springen)
+  if (first && C.playing && bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: Math.max(0, first.offsetLeft - 12), behavior: 'smooth' });
 }
 
 // Twee lagen: het videobeeld (wordt alleen vervangen als er een nieuw beeld klaar is, dus geen zwart flitsen
@@ -252,6 +359,7 @@ function renderStats() {
     tile(nl(st.avg_players_per_frame, 1), '', 'spelers gemiddeld in beeld'),
     tile(`${simul[0]} · ${simul[1]}`, '', `${teamName(0)} · ${teamName(1)}, maximaal tegelijk`),
     tile(String(rows.length), '', 'nummers van minstens 2 s uitgedeeld door de AI'),
+    ...(S.motion ? [tile(String(S.motion.events.length), '', 'bewegingen herkend (smash, blok, service, set)')] : []),
     tile(conf && r.calibration ? conf : r.calibration ? 'ingesteld' : 'geen', '', 'zekerheid van de veldschatting'),
   );
 
@@ -372,10 +480,11 @@ export function initResult({ onBack, onSettings }) {
   $$('#modeSeg button').forEach((b) => b.addEventListener('click', () => {
     S.ui.mode = b.dataset.mode;
     $$('#modeSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    syncZoomBtn();
     C.dirty = true;
   }));
   const toggle = (id, key, extra) => $(id).addEventListener('click', () => { S.ui[key] = !S.ui[key]; $(id).setAttribute('aria-pressed', String(S.ui[key])); if (extra) extra(); C.dirty = true; });
-  toggle('boxToggle', 'boxes'); toggle('trailToggle', 'trails'); toggle('hullToggle', 'hulls');
+  toggle('boxToggle', 'boxes'); toggle('trailToggle', 'trails'); toggle('hullToggle', 'hulls'); 
   toggle('focusToggle', 'focus', () => { document.querySelector('.res-main').classList.toggle('focus', S.ui.focus); requestAnimationFrame(resizeAll); });
   $('calBadge').addEventListener('click', () => setTab('quality'));
   $('heatSubject').addEventListener('change', (e) => { S.ui.heatSubject = e.target.value; renderHeat(); });
@@ -400,7 +509,7 @@ export function initResult({ onBack, onSettings }) {
     }
     g = null;
   });
-  cc.addEventListener('dblclick', () => { C.court.az = null; C.court.el = 50 * Math.PI / 180; C.dirty = true; });
+  cc.addEventListener('dblclick', () => { C.court.az = null; C.court.el = 40 * Math.PI / 180; C.dirty = true; });
   $('boxCanvas').addEventListener('click', (e) => {
     const r = $('boxCanvas').getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const hit = C.vboxes.filter((b) => x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2).sort((a, b) => (a.x2 - a.x1) * (a.y2 - a.y1) - (b.x2 - b.x1) * (b.y2 - b.y1))[0];

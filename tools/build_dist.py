@@ -35,6 +35,10 @@ def main() -> int:
         print("Ontbrekende bestanden (maak ze met tools/prepare_assets.py en tools/make_sample.mjs):\n  " + "\n  ".join(missing))
         return 1
 
+    if not (APP / "model" / "rtmpose_t.b64.txt").is_file():
+        print("Let op: model/rtmpose_t.b64.txt ontbreekt. De app werkt dan zonder houdingen (stilstaande 3D-figuren, geen herkende bewegingen);"
+              " zie tools/prepare_assets.py (--pose-onnx).")
+
     if out.exists():
         shutil.rmtree(out)
     for name in COPY:

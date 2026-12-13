@@ -473,7 +473,7 @@ function analyzeOnce(raw, s, preset, ctx) {
       }
       const reliable = !!cH && court !== null && !clipped(o.box, W, H, crop);
       const foot = footPoint(o.box);
-      const ent = { id, bbox: box, conf: o.conf, foot: [r1(foot[0]), r1(foot[1])], court: reliable ? court : null, reliable, in_play: inPlay,
+      const ent = { id, di: o.di, bbox: box, conf: o.conf, foot: [r1(foot[0]), r1(foot[1])], court: reliable ? court : null, reliable, in_play: inPlay,
         team: teams.has(id) ? teams.get(id) : -1 };
       // korte gaten (de detector miste de speler even) opvullen met een lineaire schatting, duidelijk gemarkeerd (est)
       if (prev && fi - prev.fi > 1 && o.t - prev.o.t <= GAP_FILL_S) {

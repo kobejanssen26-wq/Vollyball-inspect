@@ -12,6 +12,7 @@ export const SCHEMA = [
   { name: 'iou', type: 'float', def: 0.55, group: 'Analyse', label: 'NMS IoU', help: '', min: 0.1, max: 0.95, step: 0.05, post: false },
   { name: 'minBoxHeightPx', type: 'int', def: 20, group: 'Analyse', label: 'Minimale hoogte spelerbox (px)', help: 'Kleinere boxen worden genegeerd.', min: 1, post: false },
   { name: 'autoZoom', type: 'bool', def: true, group: 'Analyse', label: 'Automatisch inzoomen op het speelgebied', help: 'De AI zoekt eerst waar gespeeld wordt (publiek en bank vallen buiten beeld) en zoomt daar op in, zodat spelers beter gevonden worden.', post: false },
+  { name: 'poses', type: 'bool', def: true, group: 'Analyse', label: 'Bewegingen herkennen (houding van de spelers)', help: 'Na de analyse bekijkt de AI van elke speler de houding (armen, benen, sprongen). Daarmee kan de 3D-weergave laten zien wat een speler doet en worden smash, set, blok en service herkend. Kost extra tijd.', post: false },
   { name: 'stabilizeCamera', type: 'bool', def: true, group: 'Analyse', label: 'Camerabeweging volgen', help: 'Volgt de achtergrond zodat het bovenaanzicht stabiel blijft als de camera beweegt of pant.', post: false },
 
   // --- Kalibratie ---

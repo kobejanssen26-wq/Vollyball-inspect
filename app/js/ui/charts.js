@@ -13,7 +13,7 @@ function sizeCanvas(canvas) {
 }
 
 /** Intensiteit van het spel (gemiddelde snelheid) over de tijd. Het afgespeelde deel is helderder. values: Float32Array per beeld. */
-export function drawSparkline(canvas, values, progress = 0) {
+export function drawSparkline(canvas, values, progress = 0, marks = null) {
   const { ctx, w, h } = sizeCanvas(canvas);
   const n = values.length;
   if (n < 2) return;
@@ -31,6 +31,8 @@ export function drawSparkline(canvas, values, progress = 0) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, px, h); ctx.clip();
   path(); ctx.fillStyle = 'rgba(234,240,246,0.2)'; ctx.fill();
   line(); ctx.strokeStyle = '#eaf0f6'; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.stroke(); ctx.restore();
+  // streepjes voor herkende bewegingen (kleur per soort)
+  if (marks) for (const m of marks) { if (m.p < 0 || m.p > 1) continue; ctx.strokeStyle = m.color; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(1 + m.p * (w - 2), 1); ctx.lineTo(1 + m.p * (w - 2), 9); ctx.stroke(); }
 }
 
 /** Kleurenschaal voor de warmtekaart (weinig → veel tijd). */

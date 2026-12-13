@@ -1,7 +1,8 @@
 // Maakt de voorbeeldbestanden voor de app uit een ruwe analyse (raw.json van de browser-engine, bv. via app/tests/e2e_engine.mjs):
 //   app/sample/demo_raw.json  de ruwe detecties van de demovideo (zodat de voorbeeldanalyse direct opent)
 //   app/sample/hero.json      een korte lus met veldposities voor het beeld op het startscherm
-// Gebruik: node tools/make_sample.mjs pad/naar/raw.json [x,y,w,h]
+// Gebruik: node tools/make_sample.mjs pad/naar/raw.json [x,y,w,h] [pad/naar/pose.json]
+//   pose.json: de houdingen van de spelers (app/tests/e2e_pose.mjs); ze worden in demo_raw.json bewaard zodat de voorbeeldanalyse de 3D-weergave met bewegingen toont
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,7 @@ const crop = (process.argv[3] || '0,236,720,405').split(',').map(Number);
 if (!rawPath) { console.error('Geef het pad naar raw.json op.'); process.exit(1); }
 const raw = JSON.parse(fs.readFileSync(rawPath, 'utf8'));
 raw.crop = crop;
+if (process.argv[4]) raw.pose = JSON.parse(fs.readFileSync(process.argv[4], 'utf8'));
 const out = path.join(root, 'app', 'sample');
 fs.mkdirSync(out, { recursive: true });
 fs.writeFileSync(path.join(out, 'demo_raw.json'), JSON.stringify(raw));

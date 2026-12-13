@@ -51,7 +51,8 @@ function planFor(q) {
 function estimateSeconds(q) {
   if (!P.msPerPx) return null;
   const plan = planFor(q);
-  return { s: (plan.n * plan.dw * plan.dh * P.msPerPx * 1.3) / 1000, n: plan.n };
+  const withPose = S.settings.poses !== false ? 1.55 : 1;                 // de houdingsstap kost ongeveer de helft extra (gemeten: 0,3 s per beeld naast 0,6 s voor de spelers)
+  return { s: (plan.n * plan.dw * plan.dh * P.msPerPx * 1.3 * withPose) / 1000, n: plan.n };
 }
 
 function updateEstimate() {

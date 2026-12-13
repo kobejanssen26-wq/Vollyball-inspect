@@ -104,7 +104,7 @@
         <div class="kv">
           <div><b id="anFrame">0</b><span id="anTotalLbl">beelden</span></div>
           <div><b id="anEta">–</b><span>nog te gaan</span></div>
-          <div><b id="anPlayers">0</b><span>spelers in beeld</span></div>
+          <div><b id="anPlayers">0</b><span id="anPlayersLbl">spelers in beeld</span></div>
         </div>
         <p class="hint" id="anHint">De video wordt beeld voor beeld bekeken. Houd dit scherm open totdat de analyse klaar is.</p>
         <div class="row"><button class="btn" id="anStop" type="button">Stoppen en bekijken</button><button class="btn ghost" id="anCancel" type="button">Annuleren</button></div>
@@ -137,6 +137,7 @@
           <div class="scrub"><canvas id="sparkCanvas"></canvas><input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Tijd in de video"></div>
           <div class="time"><b id="timeNow">0:00.0</b><button class="chip btn-like" id="speedBtn" type="button" style="min-height:24px;padding:0 8px;font-size:12px">1×</button></div>
         </div>
+        <div class="evstrip" id="evStrip" aria-label="Herkende bewegingen" hidden></div>
         <div class="strip" id="strip" aria-label="Spelers"></div>
       </div>
     </div>

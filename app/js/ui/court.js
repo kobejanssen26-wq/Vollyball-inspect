@@ -1,6 +1,8 @@
 // Tekent het volleybalveld (18 × 9 m) van boven: plat (2D) of als perspectief-weergave met staande spelers (3D).
 // Veldcoördinaten: x = lengte (0–18, net op x = 9), y = breedte (0–9). In 2D staat x naar rechts en y omlaag; in de staande
-// stand (smalle schermen) is het veld 90° gedraaid, zonder spiegeling: x omhoog en y naar rechts. De 3D-camera draait om het veldmidden.
+// stand (smalle schermen) is het veld 90° gedraaid, zonder spiegeling: x omhoog en y naar rechts. De 3D-camera draait om het veldmidden;
+// de 3D-weergave zelf (figuren, net, kader) staat in replay3d.js.
+import { drawReplay3d } from './replay3d.js';
 
 const L = 18, W = 9;
 const RAD = Math.PI / 180;
@@ -37,7 +39,7 @@ export class CourtRenderer {
   constructor(canvas) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d');
     this.mode = '2d'; this.orient = 'auto';
-    this.az = null; this.el = 50 * RAD;                 // 3D-camera; az = null → automatisch per oriëntatie
+    this.az = null; this.el = 40 * RAD; this.zoom = 1; this.focus = null;                 // 3D-camera; az = null → automatisch per oriëntatie
     this.w = 0; this.h = 0; this.dpr = 1; this.hits = [];
     this._heatCanvas = null; this._heatKey = null;
   }
@@ -184,120 +186,36 @@ export class CourtRenderer {
 
   // ------------------------------------------------------------------ 3D
   _camera() {
-    const az = this.azimuth, el = this.el, D = 46;
+    const az = this.azimuth, el = this.el, D = 34;
     const T = [L / 2, W / 2, 0.5];
     const C = [T[0] + D * Math.cos(el) * Math.sin(az), T[1] + D * Math.cos(el) * Math.cos(az), T[2] + D * Math.sin(el)];
     const f = norm(sub(T, C)), r = norm(cross([0, 0, 1], f)), u = cross(f, r);
     const F = 1000;
     const raw = (x, y, z) => { const d = [x - C[0], y - C[1], z - C[2]], zc = dot(d, f); return [(F * dot(d, r)) / zc, (-F * dot(d, u)) / zc, zc]; };
     // passend maken in het canvas: veld + marge + hoogte van de spelers
-    const m = 1.7, pts = [];
+    const m = 0.8, pts = [];
     for (const x of [-m, L + m]) for (const y of [-m, W + m]) { pts.push(raw(x, y, 0)); pts.push(raw(x, y, 2.2)); }
     pts.push(raw(L / 2, -0.6, 2.55), raw(L / 2, W + 0.6, 2.55));
     const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
     const bx0 = Math.min(...xs), bx1 = Math.max(...xs), by0 = Math.min(...ys), by1 = Math.max(...ys);
     const pad = 8, k = Math.min((this.w - 2 * pad) / (bx1 - bx0), (this.h - 2 * pad) / (by1 - by0));
     const offx = (this.w - (bx1 - bx0) * k) / 2 - bx0 * k, offy = (this.h - (by1 - by0) * k) / 2 - by0 * k;
-    const proj = (x, y, z = 0) => { const p = raw(x, y, z); return [p[0] * k + offx, p[1] * k + offy, p[2]]; };
+    const base = (x, y, z = 0) => { const p = raw(x, y, z); return [p[0] * k + offx, p[1] * k + offy, p[2]]; };
+    // inzoomen op de actie: het punt `focus` (veldcoördinaten) schuift naar het midden van het beeld en alles wordt `zoom` keer groter;
+    // bij zoom 1 verandert er niets
+    const z = this.zoom || 1;
+    let proj = base;
+    if (z > 1.001) {
+      const fx = this.focus ? this.focus[0] : L / 2, fy = this.focus ? this.focus[1] : W / 2;
+      const f0 = base(fx, fy, 0.9), s = Math.min(1, z - 1), ax = f0[0] + (this.w / 2 - f0[0]) * s, ay = f0[1] + (this.h * 0.56 - f0[1]) * s;
+      proj = (x, y, zz = 0) => { const p = base(x, y, zz); return [ax + (p[0] - f0[0]) * z, ay + (p[1] - f0[1]) * z, p[2]]; };
+    }
     // schaal (pixels per meter) op de plek van een punt: gemeten aan een kleine verplaatsing
     const ppm = (x, y) => { const a = proj(x, y, 0), b = proj(x + 1, y, 0), c = proj(x, y + 1, 0); return (Math.hypot(a[0] - b[0], a[1] - b[1]) + Math.hypot(a[0] - c[0], a[1] - c[1])) / 2; };
-    return { proj, ppm, f, C };
+    return { proj, ppm, f, C, right: r };
   }
 
-  _draw3d(ctx, sc) {
-    const { proj, ppm } = this._camera();
-    const poly3 = (pts, z = 0) => pts.map((q) => proj(q[0], q[1], z));
-    const m = 3.0;
-    this._poly(ctx, poly3([[-m, -m], [L + m, -m], [L + m, W + m], [-m, W + m]])); ctx.fillStyle = PALETTE.free; ctx.fill();
-    this._poly(ctx, poly3([[0, 0], [L, 0], [L, W], [0, W]])); ctx.fillStyle = PALETTE.court; ctx.fill();
-    // warmtekaart (cellen)
-    if (sc.heat) {
-      const h = sc.heat, mx = h.max || 1;
-      for (let j = 0; j < h.ny; j++) for (let i = 0; i < h.nx; i++) {
-        const v = h.grid[j * h.nx + i]; if (v / mx < 0.02) continue;
-        const [r, g, b, a] = heatColor(Math.sqrt(v / mx));
-        const x0 = (h.x0 ?? -1.5) + i * 0.5, y0 = (h.y0 ?? -1.5) + j * 0.5;
-        this._poly(ctx, poly3([[x0, y0], [x0 + 0.5, y0], [x0 + 0.5, y0 + 0.5], [x0, y0 + 0.5]]));
-        ctx.fillStyle = `rgba(${r | 0},${g | 0},${b | 0},${a})`; ctx.fill();
-      }
-    }
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const line = (a, b, col, w) => { const p = proj(a[0], a[1], a[2] || 0), q = proj(b[0], b[1], b[2] || 0); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); };
-    const sMid = ppm(L / 2, W / 2);
-    for (const x of [6, 12]) line([x, 0], [x, W], PALETTE.lineSoft, Math.max(1, sMid * 0.06));
-    this._poly(ctx, poly3([[0, 0], [L, 0], [L, W], [0, W]])); ctx.strokeStyle = PALETTE.line; ctx.lineWidth = Math.max(1.5, sMid * 0.09); ctx.stroke();
-    line([L / 2, 0], [L / 2, W], PALETTE.line, Math.max(1.5, sMid * 0.08));
-    // teamvorm en sporen op de vloer
-    if (sc.hulls) for (const t of [0, 1]) {
-      const ps = sc.players.filter((p) => p.team === t && Number.isFinite(p.x) && p.inPlay);
-      const hl = hullOf(ps.map((p) => [p.x, p.y]));
-      if (hl.length >= 3) { this._poly(ctx, poly3(hl)); ctx.fillStyle = withAlpha(sc.colors[t], 0.14); ctx.fill(); ctx.strokeStyle = withAlpha(sc.colors[t], 0.55); ctx.lineWidth = 1.5; ctx.stroke(); }
-    }
-    for (const tr of sc.trails || []) this._drawTrail(ctx, tr.pts.map((q) => { const p = proj(q[0], q[1], 0); return [p[0], p[1]]; }), sc.colors[tr.team] || '#fff', 8);
-    if (sc.means) for (const [id, mp] of sc.means) {
-      const pl = sc.players.find((p) => p.id === id); if (!pl) continue;
-      const circle = Array.from({ length: 20 }, (_, i) => [mp.x + 0.4 * Math.cos((i / 20) * 2 * Math.PI), mp.y + 0.4 * Math.sin((i / 20) * 2 * Math.PI)]);
-      this._poly(ctx, poly3(circle)); ctx.strokeStyle = withAlpha(sc.colors[pl.team] || '#fff', 0.75); ctx.setLineDash([3, 3]); ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
-    }
-
-    // objecten op diepte sorteren (ver → dichtbij): spelers en het net
-    const objs = [];
-    for (const p of sc.players) if (Number.isFinite(p.x) && Number.isFinite(p.y)) objs.push({ kind: 'p', p, z: proj(p.x, p.y, 0.9)[2] });
-    objs.push({ kind: 'net', z: proj(L / 2, W / 2, 1.8)[2] });
-    objs.sort((a, b) => b.z - a.z);
-    const anySel = sc.selected != null;
-    for (const o of objs) {
-      if (o.kind === 'net') this._drawNet3d(ctx, proj, sMid); else this._drawFigure3d(ctx, o.p, proj, ppm, sc, anySel);
-    }
-  }
-
-  _drawNet3d(ctx, proj, sMid) {
-    const y0 = -0.5, y1 = W + 0.5, zt = 2.43, zb = 1.43, x = L / 2;
-    const q = [proj(x, y0, zb), proj(x, y1, zb), proj(x, y1, zt), proj(x, y0, zt)];
-    this._poly(ctx, q); ctx.fillStyle = 'rgba(232,240,247,0.13)'; ctx.fill();
-    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(232,240,247,0.30)';
-    ctx.beginPath();
-    for (let z = zb; z <= zt + 1e-6; z += 0.25) { const a = proj(x, y0, z), b = proj(x, y1, z); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
-    for (let y = y0; y <= y1 + 1e-6; y += 0.5) { const a = proj(x, y, zb), b = proj(x, y, zt); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }
-    ctx.stroke();
-    const a = proj(x, y0, zt), b = proj(x, y1, zt);
-    ctx.strokeStyle = PALETTE.net; ctx.lineWidth = Math.max(2, sMid * 0.07); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    for (const yy of [-0.9, W + 0.9]) {
-      const f = proj(x, yy, 0), t = proj(x, yy, 2.5);
-      ctx.strokeStyle = '#cfd9e2'; ctx.lineWidth = Math.max(2, sMid * 0.09); ctx.beginPath(); ctx.moveTo(f[0], f[1]); ctx.lineTo(t[0], t[1]); ctx.stroke();
-    }
-  }
-
-  _drawFigure3d(ctx, p, proj, ppm, sc, anySel) {
-    const col = sc.colors[p.team] || '#9aabbb', sel = p.id === sc.selected;
-    const a = p.alpha * (p.inPlay ? 1 : 0.4) * (anySel && !sel ? 0.6 : 1);
-    const foot = proj(p.x, p.y, 0), head = proj(p.x, p.y, 1.78), hip = proj(p.x, p.y, 0.92), sh = proj(p.x, p.y, 1.46), hd = proj(p.x, p.y, 1.66);
-    const pm = ppm(p.x, p.y);
-    ctx.globalAlpha = a;
-    // schaduw (cirkel op de vloer)
-    const sh0 = Array.from({ length: 14 }, (_, i) => proj(p.x + 0.42 * Math.cos((i / 14) * 2 * Math.PI), p.y + 0.42 * Math.sin((i / 14) * 2 * Math.PI), 0));
-    this._poly(ctx, sh0); ctx.fillStyle = PALETTE.shadow; ctx.fill();
-    if (sel) { const ring = Array.from({ length: 20 }, (_, i) => proj(p.x + 0.7 * Math.cos((i / 20) * 2 * Math.PI), p.y + 0.7 * Math.sin((i / 20) * 2 * Math.PI), 0)); this._poly(ctx, ring); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2; ctx.stroke(); }
-    // benen
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = shade(col, -0.45); ctx.lineWidth = Math.max(2, pm * 0.2);
-    ctx.beginPath(); ctx.moveTo(foot[0], foot[1]); ctx.lineTo(hip[0], hip[1]); ctx.stroke();
-    // romp
-    ctx.strokeStyle = col; ctx.lineWidth = Math.max(4, pm * 0.5);
-    ctx.beginPath(); ctx.moveTo(hip[0], hip[1] - pm * 0.05); ctx.lineTo(sh[0], sh[1]); ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = Math.max(1.2, pm * 0.12);
-    ctx.beginPath(); ctx.moveTo(hip[0] - pm * 0.1, hip[1] - pm * 0.05); ctx.lineTo(sh[0] - pm * 0.1, sh[1]); ctx.stroke();
-    // hoofd
-    ctx.fillStyle = '#e9eef3'; ctx.beginPath(); ctx.arc(hd[0], hd[1] - pm * 0.05, Math.max(2.5, pm * 0.14), 0, 7); ctx.fill();
-    // nummer
-    if (sc.showIds !== false) {
-      const fs = clamp(pm * 0.42, 8, 13);
-      ctx.font = `700 ${fs}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = textOn(col); ctx.fillText(String(p.id), (hip[0] + sh[0]) / 2, (hip[1] + sh[1]) / 2);
-    }
-    ctx.globalAlpha = 1;
-    this.hits.push({ id: p.id, x: (hip[0] + sh[0]) / 2, y: (head[1] + foot[1]) / 2, r: Math.max(14, (foot[1] - head[1]) * 0.5) });
-  }
+  _draw3d(ctx, sc) { drawReplay3d(this, ctx, sc); }
 }
 
 // ---- kleine hulpfuncties ----
@@ -305,13 +223,6 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
-
-function shade(hex, amt) {
-  const h = hex.replace('#', '');
-  const c = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const o = c.map((v) => clamp(Math.round(amt < 0 ? v * (1 + amt) : v + (255 - v) * amt), 0, 255));
-  return `rgb(${o[0]},${o[1]},${o[2]})`;
-}
 
 function hullOf(pts) {
   const p = pts.filter((q) => Number.isFinite(q[0])).sort((a, b) => a[0] - b[0] || a[1] - b[1]);

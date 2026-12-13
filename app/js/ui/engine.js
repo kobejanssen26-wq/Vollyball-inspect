@@ -1,14 +1,17 @@
 // Laadt de AI-motor (ONNX Runtime Web + YOLO11n) één keer, met voortgang. Alles komt uit de eigen bestanden van de pagina.
 import { Detector, base64ToBytes } from '../engine/detector.js';
+import { PoseEstimator } from '../engine/pose.js';
 import { S, emit } from './util.js';
 
 const MODEL_URL = 'model/yolo11n.b64.txt';
 const MODEL_BYTES_ESTIMATE = 14615992;
+const POSE_URL = 'model/rtmpose_t.b64.txt';
+const POSE_BYTES_ESTIMATE = 17800488;
 
-async function fetchWithProgress(url, onProgress) {
+async function fetchWithProgress(url, onProgress, estimate = MODEL_BYTES_ESTIMATE) {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Het model kon niet geladen worden (${res.status}).`);
-  const total = Number(res.headers.get('content-length')) || MODEL_BYTES_ESTIMATE;
+  const total = Number(res.headers.get('content-length')) || estimate;
   if (!res.body || !res.body.getReader) return res.text();
   const reader = res.body.getReader(), parts = [];
   let got = 0;
@@ -46,4 +49,26 @@ export function ensureEngine() {
     return E;
   })();
   return E.promise;
+}
+
+/** Laadt het houdingsmodel (RTMPose-t) bij de eerste keer dat het nodig is. Resolved altijd; kijk naar S.engine.poseStatus ('ready' of 'error'). */
+export function ensurePose() {
+  const E = S.engine;
+  if (E.posePromise) return E.posePromise;
+  E.poseStatus = 'loading'; E.poseProgress = 0;
+  E.posePromise = (async () => {
+    try {
+      await ensureEngine();
+      if (E.status !== 'ready' || !E.ort) throw new Error('De AI-motor is niet beschikbaar.');
+      const txt = await fetchWithProgress(POSE_URL, (p) => { E.poseProgress = p; }, POSE_BYTES_ESTIMATE);
+      E.pose = await PoseEstimator.create(E.ort, base64ToBytes(txt));
+      E.poseStatus = 'ready'; E.poseProgress = 1;
+    } catch (e) {
+      E.poseStatus = 'error'; E.poseError = e && e.message ? e.message : String(e);
+      E.posePromise = null;                                  // een volgende poging mag opnieuw proberen
+      console.error(e);
+    }
+    return E;
+  })();
+  return E.posePromise;
 }

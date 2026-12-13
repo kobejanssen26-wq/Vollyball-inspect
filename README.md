@@ -14,7 +14,8 @@ geschat uit de spelers zelf.
 2. Kies het stuk dat je wilt analyseren (begin en lengte), eventueel een uitsnede en de kwaliteit. De app schat hoe lang het duurt.
 3. Wacht tot de analyse klaar is (houd het scherm open). Daarna zie je video en bovenaanzicht naast elkaar, met 2D/3D, sporen,
    teamvorm, een warmtekaart en per speler tijd, afstand en snelheid. Tik op een speler (in de video, op het veld of in de strook)
-   om die te volgen.
+   om die te volgen. In **3D** bewegen de figuren zoals de AI de spelers zag (armen, benen, sprongen); herkende bewegingen
+   (smash, blok, service, set) staan als knop onder de tijdlijn: tik erop om erheen te springen. De camera zoomt dan in op die speler.
 4. De analyse wordt bewaard op je toestel (alleen de uitkomst en een klein voorbeeldbeeld, niet de video). Op het startscherm staat
    ze dan onder *Eerdere analyses*; openen kan zonder opnieuw te rekenen, en met *Video erbij kiezen* komt het beeld erbij.
 5. Klopt het veld niet met wat je ziet? Op het tabblad *Betrouwbaarheid* kun je het veld draaien, spiegelen, verschuiven en schalen;
@@ -31,10 +32,14 @@ in git; ze worden gemaakt door een script:
 ```bash
 python -m venv .venv && source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-python tools/prepare_assets.py     # exporteert yolo11n naar ONNX en haalt onnxruntime-web (npm) binnen
+python tools/prepare_assets.py     # exporteert yolo11n naar ONNX, zet het houdingsmodel om (zie hieronder) en haalt onnxruntime-web (npm) binnen
 python tools/build_dist.py         # zet alles wat de app nodig heeft in dist/ en controleert de limieten
 python -m http.server -d dist 8080 # open http://localhost:8080
 ```
+
+Het houdingsmodel (RTMPose-t, een ONNX-bestand van OpenMMLab) wordt niet automatisch gedownload: de download-URL en de uitleg staan
+bovenaan `tools/prepare_assets.py` (optie `--pose-onnx`). Zonder dit model werkt de app nog steeds; dan staan de 3D-figuren stil
+en worden er geen bewegingen herkend.
 
 `dist/` is een gewone statische site (geen server-code): die kun je op elke statische hosting zetten. De app is ook zo gebouwd dat
 hij als *artifact* gepubliceerd kan worden (bestandstypen en groottes blijven binnen de limieten: 32 MiB per bestand, 64 MiB totaal).
@@ -43,18 +48,28 @@ Voor een aangepaste voorbeeldanalyse: `node tools/make_sample.mjs pad/naar/raw.j
 ## Hoe het werkt
 
 ```
-video → beelden op 5–10 per seconde → YOLO11n (ONNX Runtime Web, WASM) → ByteTrack → camerastabilisatie
-      → tracks aan elkaar plakken → teams (shirtkleur, k-means) → veldschatting → bovenaanzicht + statistiek
+video → beelden op 5–10 per seconde (zoomt in op het speelveld als de spelers klein zijn) → YOLO11n (ONNX Runtime Web, WASM)
+      → volgen (ByteTrack + kleur + plek) → camerastabilisatie → wie is speler? (publiek, scheids, voorwerp eruit)
+      → veldschatting + net → kant van het net → teams (shirtkleur) → bovenaanzicht + statistiek
+      → houding per speler (RTMPose-t) → 3D-figuren + herkende bewegingen (smash, blok, service, set)
 ```
 
 * **Detectie:** YOLO11n, alleen de klasse *persoon*. Er worden geen detecties verzonnen; ontbrekende metingen blijven ontbrekend.
+  Kleine spelers: de app zoomt automatisch in op het gebied waar gespeeld wordt en kijkt daar op hogere resolutie.
+* **Alleen echte spelers:** wie nauwelijks beweegt (publiek, bank, scheidsrechter), een vorm heeft die niet bij een persoon past
+  (handdoek, tas) of buiten het veld staat, wordt grijs getoond en telt niet mee in kalibratie, teams en statistiek.
 * **Veldschatting (zonder aanklikken):** de lengte van een speler in beeld verraadt de camerahoogte en -kanteling (pinhole-model met
-  aangenomen lichaamslengte 1,78 m en een gezichtsveld van 70°). Daarmee komen de voetpunten op de vloer; het veld wordt zo
-  neergelegd dat de spelers erin passen, met het net tussen de twee teams. Staan de teams duidelijk aan weerszijden in de diepte,
-  dan wordt het veld 90° gedraaid. De app zegt eerlijk hoe zeker die schatting is (hoog / middel / laag) en waarom.
+  aangenomen lichaamslengte 1,78 m en een gezichtsveld van 70°). Daarmee komen de voetpunten op de vloer; het net wordt geschat uit
+  de plek waar de twee teams elkaar scheiden, en spelers worden aan de kant van het net gezet waar hun voeten staan (dus nooit een
+  speler van de overkant op jouw helft). De app zegt eerlijk hoe zeker de schatting is (hoog / middel / laag) en waarom.
 * **Afstand en snelheid:** posities worden afgevlakt en in stappen van minstens een halve seconde opgeteld; onmogelijke sprongen
   knippen een spoor door. Dat voorkomt dat meetruis de afstand opblaast.
 * **Camera beweegt?** Een kleine pan of trilling wordt gevolgd en uit de posities gehaald. Zoomen of een grote beweging niet.
+* **Houding en bewegingen:** na de analyse bekijkt RTMPose-t van elke speler 17 lichaamspunten (kost ongeveer de helft extra tijd;
+  uit te zetten bij de instellingen). Daarmee tekent de 3D-weergave figuren met bewegende armen en benen, en zoekt de app
+  met eenvoudige regels naar *smash* (hand ver boven het hoofd, in de lucht, bij het net), *blok* (beide handen omhoog bij het net),
+  *service* (hand boven het hoofd, ver van het net) en *set* (beide handen boven het voorhoofd). Dat zijn **aanwijzingen** met een
+  percentage: zonder bal kan de app niet bevestigen dat de bal werd geraakt.
 
 ## Tests
 
@@ -75,8 +90,9 @@ De twee e2e-scripts hebben Playwright met Chromium nodig (`npm i playwright`) en
 app/                    de web-app (alles wat in de browser draait)
   index.html, css/
   js/app.js             opstart en koppeling van de schermen
-  js/engine/            detector, tracker (ByteTrack), stabilizer, kalibratie (veldschatting), stitching, teams, bouwer, pijplijn, video
-  js/ui/                startscherm, voorbereiden, analyseren, resultaat, instellingen, veld (2D/3D), grafieken, bewaarde analyses (IndexedDB)
+  js/engine/            detector, tracker (ByteTrack), stabilizer, kalibratie (veldschatting), stitching, teams, bouwer, pijplijn, video,
+                        houding (pose.js), bewegingen (actions.js), figuren (avatar.js)
+  js/ui/                startscherm, voorbereiden, analyseren, resultaat, instellingen, veld (2D/3D), 3D-replay (replay3d.js), grafieken, bewaarde analyses (IndexedDB)
   js/data.js            weergavegegevens: interpolatie, warmtekaart, omhulling
   sample/               voorbeeldvideo en -analyse
   tests/                node-tests, fixtures, end-to-end
@@ -106,18 +122,25 @@ Verschil met de browser-versie: de teamrichting-aanwijzing om het veld te draaie
 
 * De veldschatting is een **schatting**: reken op een afwijking van grofweg 1 tot 2 meter, vooral in de diepte, en soms een kwartslag
   gedraaid. Dat is te corrigeren op het tabblad *Betrouwbaarheid*. Hoe meer spelers tegelijk in beeld en hoe meer diepte in het beeld,
-  hoe beter. Een zeer plat beeld (alle spelers even ver weg) geeft een lage zekerheid.
-* Kleine of verre spelers worden vaker gemist; nummers kunnen wisselen na een lange onderbreking (iemand die achter anderen staat).
-  Het aantal uitgedeelde nummers is dus groter dan het aantal spelers.
-* Toeschouwers, wissels en scheidsrechter worden gefilterd op hun plek ten opzichte van het geschatte veld; dat gaat niet altijd goed.
+  hoe beter. Een zeer plat beeld (alle spelers even ver weg) of een lage camera geeft een lage zekerheid.
+* Kleine, verre of snel bewegende spelers (vaag door beweging) worden vaker gemist, en spelers die dicht op elkaar staan of elkaar
+  afdekken kunnen een nummer wisselen. Het aantal uitgedeelde nummers is dus groter dan het aantal spelers.
+* Wie lang vrijwel stilstaat (bijvoorbeeld een speler die wacht bij het net) kan ten onrechte als publiek of bank worden aangemerkt;
+  andersom kan iemand langs de lijn soms als speler meetellen. Wat de AI wegliet staat in grijs in de video.
+* De houding van een speler is maar zo goed als het beeld: bij kleine spelers (minder dan zo'n 60 pixels hoog) of veel beweging
+  klopt de stand van armen en benen minder, en dan is de herkenning van smash, blok, service en set ook minder zeker.
+  Dit zijn aanwijzingen met een percentage, geen uitspraak. Opvangen (dig), pass, aanval *zonder* sprong en een lange bal
+  worden niet herkend; dat vraagt om de bal.
+* **De bal wordt nog niet gevolgd.** Een bal is klein, snel en vaak vaag; met 5–10 beelden per seconde is hij niet betrouwbaar te volgen.
+  Liever geen bal dan een verzonnen bal. Dat staat nog open.
 * Een vaste camera werkt het best. Zoomen of snel pannen verstoort de posities.
 * De AI draait op de processor van je toestel. Op een gewone computer haalt de app ruim anderhalf beeld per seconde (kwaliteit
-  Normaal); telefoons zijn doorgaans trager en ik heb het nog niet op een echte telefoon gemeten. Daarom is er een keuze voor
-  kwaliteit (Snel / Normaal / Nauwkeurig) en voor het stuk van de video, en schat de app vooraf hoe lang het gaat duren.
-* De bal en acties (serve, aanval, blok) worden nog niet herkend; dat staat voor een volgende fase gepland.
+  Normaal, zonder de houdingsstap); telefoons zijn doorgaans trager en ik heb het nog niet op een echte telefoon gemeten. Daarom is er een keuze
+  voor kwaliteit (Snel / Normaal / Nauwkeurig), voor het stuk van de video en voor de houdingsstap, en schat de app vooraf hoe lang het gaat duren.
 
 ## Licenties
 
 ONNX Runtime Web is MIT-gelicenseerd. Het YOLO11-model van Ultralytics valt onder AGPL-3.0: prima voor eigen gebruik en onderzoek;
-voor commercieel gebruik of verspreiding is een licentie van Ultralytics nodig. Alleen de lettertypen komen van Google Fonts; de video
-gaat nergens heen.
+voor commercieel gebruik of verspreiding is een licentie van Ultralytics nodig. RTMPose-t (OpenMMLab, MMPose) valt onder Apache-2.0;
+de gewichten zijn getraind op de Body7-verzameling, waarvan de afzonderlijke datasets elk eigen voorwaarden hebben: controleer die
+voordat je de app commercieel inzet. Alleen de lettertypen komen van Google Fonts; de video gaat nergens heen.

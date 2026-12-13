@@ -1,9 +1,10 @@
 // Opstart en koppeling van de schermen: kiezen → voorbereiden → analyseren → resultaat.
 import { S, $, go, toast, on } from './ui/util.js';
-import { ensureEngine } from './ui/engine.js';
+import { ensureEngine, ensurePose } from './ui/engine.js';
 import { initHome } from './ui/home.js';
 import { initPrepare, openPrepare, planChoice } from './ui/prepare.js';
-import { runAnalysisView } from './ui/analyze.js';
+import { runAnalysisView, runPoseView } from './ui/analyze.js';
+import { buildResult } from './engine/builder.js';
 import { initResult, showResultData, rebuild, stopPlayback, videoAttached } from './ui/result.js';
 import { saveAnalysis, loadAnalysis, updateMeta, makeThumb } from './ui/library.js';
 import { loadSettings, initSettings, openSheet, CAL_KEYS } from './ui/settings.js';
@@ -73,6 +74,8 @@ async function onStart(plan) {
   S.settings.courtAdjust = { ...ADJUST_DEFAULT };
   S.lastChoice = planChoice();
   S.libraryId = null;
+  const wantPose = S.settings.poses !== false;
+  if (wantPose) ensurePose();                                    // het houdingsmodel alvast laden terwijl de video wordt geanalyseerd
   let out;
   try { out = await runAnalysisView({ ...S.settings, ...plan }); } catch (e) {
     console.error(e);
@@ -86,9 +89,24 @@ async function onStart(plan) {
     showError('prepError', 'Er zijn te weinig beelden geanalyseerd om iets te laten zien. Laat de analyse langer doorlopen.');
     return;
   }
+  if (wantPose && out.mode !== 'keep') await addPoses(out.raw);
   const thumb = await makeThumb(S.video, out.raw.crop, out.raw.frames[0].t + 0.5);
   openResult(out.raw, S.videoName);
   remember(out.raw, thumb);
+}
+
+/** Bepaalt de houdingen van de spelers (tweede stap) en bewaart ze bij de ruwe gegevens; bij een fout blijft de analyse gewoon bruikbaar. */
+async function addPoses(raw) {
+  try {
+    await ensurePose();
+    if (S.engine.poseStatus !== 'ready') { toast('Het houdingsmodel kon niet geladen worden; de 3D-weergave blijft eenvoudig.', 4500); return; }
+    const result = buildResult(raw, S.settings, null);
+    const r = await runPoseView(result);
+    if (r.pose) raw.pose = r.pose;
+  } catch (e) {
+    console.error(e);
+    toast('Bewegingen herkennen is niet gelukt; de rest van de analyse is gewoon beschikbaar.', 4500);
+  }
 }
 
 // ---------------------------------------------------------------- bewaren en opnieuw openen

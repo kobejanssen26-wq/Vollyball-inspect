@@ -154,6 +154,16 @@ details.tips ul { margin: 0; padding: 0 16px 16px 34px; display: grid; gap: 8px;
 .pchip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px 0 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-weight: 700; font-size: 14px; cursor: pointer; }
 .pchip[aria-pressed="true"] { background: var(--ink); color: #0b1118; border-color: var(--ink); }
 .pchip.gone { opacity: .5; }
+.evstrip { display: flex; gap: 8px; overflow-x: auto; align-items: center; padding: 1px 0; scrollbar-width: none; min-height: 34px; }
+.evstrip::-webkit-scrollbar { display: none; }
+.evchip { flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 0 12px 0 9px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); font-size: 12.5px; cursor: pointer; }
+.evchip i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
+.evchip b { font-weight: 800; font-size: 12px; letter-spacing: .05em; }
+.evchip span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.evchip.zoomchip { padding-left: 12px; }
+.evchip.zoomchip[aria-pressed="false"] { opacity: .55; }
+.evchip.zoomchip[aria-pressed="true"] { border-color: var(--accent, #3b82f6); }
+.evchip.on { background: var(--raise); border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c); }
 
 .tabbar { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); background: var(--panel); padding-bottom: var(--safe-b); }
 .tabbar button { min-height: 54px; border: 0; background: transparent; color: var(--ink-2); font-weight: 600; font-size: 12.5px; display: grid; justify-items: center; align-content: center; gap: 3px; cursor: pointer; }
@@ -210,10 +220,11 @@ details.tips ul { margin: 0; padding: 0 16px 16px 34px; display: grid; gap: 8px;
 
 /* ---------- breed scherm: veld naast de video ---------- */
 @media (min-width: 900px) and (min-height: 520px) {
-  .res-main { grid-template-columns: minmax(300px, 40%) minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "video court" "transport court" "strip court"; column-gap: 14px; }
+  .res-main { grid-template-columns: minmax(300px, 40%) minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); grid-template-areas: "video court" "transport court" "events court" "strip court"; column-gap: 14px; }
   .res-main > .stage-video { grid-area: video; height: auto; aspect-ratio: var(--vid-ar, 16/9); max-height: 42svh; }
   .res-main > .stage-court { grid-area: court; }
   .res-main > .transport { grid-area: transport; }
+  .res-main > .evstrip { grid-area: events; flex-wrap: wrap; overflow: hidden; }
   .res-main > .strip { grid-area: strip; flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; align-content: flex-start; min-height: 0; scrollbar-width: thin; }
   .tiles { grid-template-columns: repeat(4, 1fr); }
 }

@@ -25,7 +25,7 @@ export function trackRaw(raw, opts = {}) {   // opts.cut = false: niet knippen b
       if (tr.det < 0) continue;                                // alleen echte metingen (geen voorspellingen)
       const d = fr.d[tr.det];
       const box = [d[0], d[1], d[2], d[3]];
-      const ob = { fi, t: fr.t, box, conf: d[4], kp: d[5] || null, tor: d[6] || null, leg: d[7] || null,
+      const ob = { fi, di: tr.det, t: fr.t, box, conf: d[4], kp: d[5] || null, tor: d[6] || null, leg: d[7] || null,
         footR: toRef((box[0] + box[2]) / 2, box[3]), headR: toRef((box[0] + box[2]) / 2, box[1]) };
       if (!byId.has(tr.id)) byId.set(tr.id, []);
       byId.get(tr.id).push(ob);

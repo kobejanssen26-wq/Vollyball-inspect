@@ -47,11 +47,11 @@ export function toast(msg, ms = 2600) {
 // ---- gedeelde toestand en gebeurtenissen ----
 export const S = {
   settings: null,
-  engine: { status: 'idle', progress: 0, error: null, ort: null, detector: null, promise: null },
+  engine: { status: 'idle', progress: 0, error: null, ort: null, detector: null, promise: null, pose: null, poseStatus: 'idle', poseProgress: 0, poseError: null, posePromise: null },
   video: null, videoName: '', videoIsDemo: false,
   crop: null,                       // gekozen uitsnede [x, y, w, h] in videopixels, of null
   raw: null, result: null, view: null,
-  ui: { tab: 'field', mode: '2d', boxes: true, trails: false, hulls: false, focus: false, selected: null, speed: 1, heatSubject: 'all' },
+  ui: { tab: 'field', mode: '2d', boxes: true, trails: false, hulls: false, focus: false, autoZoom: true, selected: null, speed: 1, heatSubject: 'all' },
 };
 const listeners = {};
 export const on = (ev, fn) => { (listeners[ev] ||= []).push(fn); };
