@@ -29,7 +29,7 @@ async function loadJobs() {
   for (const j of jobs) {
     const d = document.createElement("div"); d.className = "job" + (state.job?.id === j.id ? " sel" : "");
     d.innerHTML = `<div class="grow"><b>${esc(j.name)}</b><br><span class="hint">${j.video.width}×${j.video.height} · ${j.video.fps.toFixed(1)} fps · ${j.video.duration_s.toFixed(1)} s · ${j.runs} analyse(s)</span></div>
-      <span class="badge ${j.calibrated ? "ok" : "no"}">${j.calibrated ? "gekalibreerd" : "niet gekalibreerd"}</span>
+      <span class="badge ok">${j.calibrated ? "handmatig gekalibreerd" : "automatisch"}</span>
       <button data-a="sel" class="primary">Kies</button><button data-a="del" class="danger">Verwijder</button>`;
     d.querySelector('[data-a=sel]').onclick = () => selectJob(j);
     d.querySelector('[data-a=del]').onclick = guard(async () => { if (confirm("Video en alle analyses verwijderen?")) { await api("/api/jobs/" + j.id, { method: "DELETE" }); if (state.job?.id === j.id) { state.job = null; $("#current").textContent = "geen video gekozen"; } loadJobs(); } });
@@ -59,7 +59,7 @@ async function initCalib() {
   const v = state.job.video; $("#cal-t").max = Math.max(0.1, v.duration_s - 0.1);
   const c = await api(`/api/jobs/${state.job.id}/calibration`);
   state.calPts = c ? c.points_px.map((p, i) => ({ x: p[0], y: p[1], lm: c.landmarks[i] })) : [];
-  $("#cal-info").textContent = c ? `Opgeslagen: RMS-fout ${c.rms_error_m ?? "?"} m` : "";
+  $("#cal-info").textContent = c ? `Handmatige kalibratie opgeslagen (RMS-fout ${c.rms_error_m ?? "?"} m)` : "Geen handmatige kalibratie: de automatische schatting wordt gebruikt.";
   await loadCalFrame(+$("#cal-t").value);
 }
 async function loadCalFrame(t) {
@@ -95,9 +95,10 @@ $("#cal-t").oninput = e => { $("#cal-tl").textContent = (+e.target.value).toFixe
 $("#cal-t").onchange = guard(e => loadCalFrame(+e.target.value));
 $("#cal-crop").onchange = drawCal;
 $("#cal-clear").onclick = () => { state.calPts = []; drawCal(); renderCalPts(); };
+$("#cal-auto").onclick = guard(async () => { await api(`/api/jobs/${state.job.id}/calibration`, { method: "DELETE" }); state.calPts = []; drawCal(); renderCalPts(); $("#cal-info").textContent = "Handmatige kalibratie verwijderd: de automatische schatting wordt gebruikt."; loadJobs(); });
 $("#cal-save").onclick = guard(async () => {
   if (!state.job) throw new Error("Kies eerst een video.");
-  const body = { points_px: state.calPts.map(p => [p.x, p.y]), landmarks: state.calPts.map(p => p.lm) };
+  const body = { points_px: state.calPts.map(p => [p.x, p.y]), landmarks: state.calPts.map(p => p.lm), t: +$("#cal-t").value };
   const r = await api(`/api/jobs/${state.job.id}/calibration`, J("PUT", body));
   $("#cal-info").innerHTML = `Opgeslagen. RMS-fout: <b>${r.rms_error_m} m</b>` + r.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
   toast("Kalibratie opgeslagen"); loadJobs();
@@ -192,10 +193,10 @@ async function loadResult() {
   state.result = res;
   if (vid.dataset.job !== state.job.id) { vid.src = `/api/jobs/${state.job.id}/video`; vid.dataset.job = state.job.id; }
   $("#res-warn").innerHTML = res.warnings.map(w => `<div class="warn">${esc(w)}</div>`).join("");
-  $("#td-note").textContent = res.calibration ? `(kalibratiefout ${res.calibration.rms_error_m} m)` : "(geen kalibratie → geen veldposities)";
+  $("#td-note").textContent = !res.calibration ? "(geen kalibratie → geen veldposities)" : res.calibration.source === "auto" ? "(veld automatisch geschat, ± 1–2 m)" : `(handmatig, kalibratiefout ${res.calibration.rms_error_m} m)`;
   renderDash(); renderTeamForm(); renderSpeeds(); sizeCanvases(); $("#c-seek").max = state.job.video.duration_s;
 }
-const VIEW_FIELDS = ["court_margin_m", "filter_outside_court", "min_track_frames", "team_names", "team_colors", "team_shirt_colors", "max_interp_gap_s"];
+const VIEW_FIELDS = ["auto_calibrate", "person_height_m", "fov_deg", "court_margin_m", "filter_outside_court", "min_track_frames", "team_names", "team_colors", "team_shirt_colors", "max_interp_gap_s"];
 function renderTeamForm() {
   const el = $("#res-teams"); el.innerHTML = "";
   const fs = document.createElement("fieldset"); fs.innerHTML = "<legend>Teams, filtering & weergave (direct toepasbaar, zonder opnieuw analyseren)</legend>";
@@ -214,6 +215,7 @@ function renderDash() {
     ${card(st.avg_players_per_frame, `gem. spelers per frame (max ${st.max_players_in_frame})`)}
     ${card(st.id_fragmentation ?? "–", "ID-fragmentatie (1 = ideaal)")}
     ${card(st.avg_confidence, "gem. detectie-confidence")}
+    ${card(r.calibration ? (r.calibration.source === "auto" ? "automatisch" : "handmatig") : "geen", r.calibration?.source === "auto" ? `veldschatting · cam.hoogte ${r.calibration.diag.camera_height_m} m · kanteling ${r.calibration.diag.tilt_deg}°` : "veldkalibratie")}
     ${card(st.unreliable_position_pct + "%", "posities onbetrouwbaar (niet getoond)")}
     ${card(p.elapsed_s + " s", `verwerkingsduur · ${p.fps} fps · ${p.device} · ${esc(p.model)}`)}
     ${card("n.v.t.", "baldetectie (Fase 3)")}${card("n.v.t.", "acties (Fase 3)")}</div>
@@ -300,9 +302,10 @@ function drawOverlay() {
   const P = (x, y) => [ox + x * k, oy + y * k];
   if ($("#dbg-court").checked && R.calibration) {
     const Hi = inv3(R.calibration.H); ovx.strokeStyle = "#ffee58"; ovx.lineWidth = 2;
-    const line = pts => { ovx.beginPath(); pts.forEach(([x, y], i) => { const [u, v] = proj(Hi, x, y); const [a, b] = P(u, v); i ? ovx.lineTo(a, b) : ovx.moveTo(a, b); }); ovx.stroke(); };
+    const cf = R.frames[frameIndexAt(vid.currentTime)], Gi = cf.cam ? inv3([cf.cam.slice(0, 3), cf.cam.slice(3, 6), cf.cam.slice(6, 9)]) : null;
+    const line = pts => { ovx.beginPath(); pts.forEach(([x, y], i) => { let [u, v] = proj(Hi, x, y); if (Gi) [u, v] = proj(Gi, u, v); const [a, b] = P(u, v); i ? ovx.lineTo(a, b) : ovx.moveTo(a, b); }); ovx.stroke(); };
     line([[0, 0], [18, 0], [18, 9], [0, 9], [0, 0]]); line([[9, 0], [9, 9]]); line([[6, 0], [6, 9]]); line([[12, 0], [12, 9]]);
-    ovx.fillStyle = "#ffee58"; R.calibration.points_px.forEach(([x, y]) => { const [a, b] = P(x, y); ovx.beginPath(); ovx.arc(a, b, 4, 0, 7); ovx.fill(); });
+    ovx.fillStyle = "#ffee58"; if (!Gi) R.calibration.points_px.forEach(([x, y]) => { const [a, b] = P(x, y); ovx.beginPath(); ovx.arc(a, b, 4, 0, 7); ovx.fill(); });
   }
   if ($("#dbg").checked) {
     if (R.crop) { ovx.strokeStyle = "#f0b42988"; ovx.setLineDash([6, 6]); ovx.strokeRect(...P(R.crop[0], R.crop[1]), R.crop[2] * k, R.crop[3] * k); ovx.setLineDash([]); }

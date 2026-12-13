@@ -107,3 +107,145 @@ def test_builder_filters_spectators_and_clipped_feet():
     p1 = res["frames"][0]["players"][0]
     assert np.allclose(p1["court"], [4, 4], atol=0.05) and p1["reliable"]
     assert {t["team"] for t in res["tracks"]} == {0, 1}
+
+
+def _synthetic_scene(theta_deg=14.0, cam_h=4.5, W=1920, Hh=1080, cam_xz=(9.0, -7.0), yaw_deg=0.0, noise=1.0, seed=1,
+                     height_sd=0.07, n_players=12, per=12):
+    """Echte pinhole-camera (brandpunt voor 70° gezichtsveld) die naar een veld kijkt; 12 spelers met realistische lengteverschillen.
+    Geeft feet/heads (px), echte veldpositie (m) per waarneming, W, H."""
+    rng = np.random.default_rng(seed)
+    f = max(W, Hh) / 2 / np.tan(np.radians(35))
+    th, yw = np.radians(theta_deg), np.radians(yaw_deg)
+
+    def to_px(P):  # P: wereld (x, y_up, z) -> pixel; camera op (cam_x, cam_h, cam_z), yaw om de verticaal, kanteling th neerwaarts
+        d = P - np.array([cam_xz[0], cam_h, cam_xz[1]])
+        xr = np.cos(yw) * d[0] - np.sin(yw) * d[2]
+        zr = np.sin(yw) * d[0] + np.cos(yw) * d[2]
+        yr = -d[1]
+        yc = yr * np.cos(th) - zr * np.sin(th)
+        zc = yr * np.sin(th) + zr * np.cos(th)
+        return np.array([f * xr / zc + W / 2, f * yc / zc + Hh / 2])
+
+    pos = [[(4.5 if i < n_players // 2 else 13.5) + rng.uniform(-3.8, 3.8), rng.uniform(0.7, 8.3)] for i in range(n_players)]
+    feet, heads, truth = [], [], []
+    for (x, z) in pos:
+        hh = float(np.clip(rng.normal(1.78, height_sd), 1.55, 2.05))
+        for _ in range(per):
+            dx, dz = rng.normal(0, 0.3, 2)
+            feet.append(to_px(np.array([x + dx, 0, z + dz])) + rng.normal(0, noise, 2))
+            heads.append(to_px(np.array([x + dx, hh, z + dz])) + rng.normal(0, noise, 2))
+            truth.append([x + dx, z + dz])
+    return np.array(feet), np.array(heads), np.array(truth), W, Hh
+
+
+def _pair_err(est, truth, per=12):
+    def pd(a): return np.linalg.norm(a[:, None] - a[None], axis=2)
+    e = np.abs(pd(est[::per]) - pd(truth[::per]))
+    return float(np.median(e[e > 0]))
+
+
+@pytest.mark.parametrize("theta,cam_h,cam_xz,yaw", [(14, 4.5, (9, -7), 0), (20, 6.0, (9, -9), 0), (10, 3.0, (4, -6), 8), (6, 2.0, (9, -5), 0)])
+def test_auto_calibration_recovers_court_geometry(theta, cam_h, cam_xz, yaw):
+    """Over 5 willekeurige scènes: tilt ±3°, hoogte ±20%, en de onderlinge afstanden tussen spelers kloppen binnen ~0,6 m (mediaan)."""
+    from court_calibration.auto import estimate_auto
+    errs, dts, dhs = [], [], []
+    for seed in range(5):
+        feet, heads, truth, W, Hh = _synthetic_scene(theta, cam_h, cam_xz=cam_xz, yaw_deg=yaw, seed=seed)
+        Hc, diag = estimate_auto(feet, heads, np.full(len(feet), 55.0), W, Hh, 70.0, 1.78, groups=np.repeat(np.arange(12), 12), bootstrap=4)
+        est = CourtCalibration(H=Hc, source="auto").project(feet)
+        errs.append(_pair_err(est, truth)); dts.append(diag["tilt_deg"] - theta); dhs.append(diag["camera_height_m"] / cam_h)
+    assert np.median(errs) < 0.6, errs
+    assert abs(np.mean(dts)) < 3.0, dts
+    assert 0.8 < np.mean(dhs) < 1.2, dhs
+
+
+def test_auto_calibration_court_orientation_and_extent():
+    """Lengteas horizontaal (≈18 m), breedte ≈9 m, net in het midden, geen spiegeling."""
+    from court_calibration.auto import estimate_auto
+    feet, heads, truth, W, Hh = _synthetic_scene(14, 4.5, seed=3)
+    Hc, _ = estimate_auto(feet, heads, np.full(len(feet), 55.0), W, Hh, 70.0, 1.78, bootstrap=0)
+    est = CourtCalibration(H=Hc, source="auto").project(feet)
+    assert 12 < np.ptp(est[:, 0]) < 22 and 6 < np.ptp(est[:, 1]) < 11
+    assert 6 < np.median(est[:, 0]) < 12 and 2 < np.median(est[:, 1]) < 7      # gecentreerd rond (9, 4.5)
+    # Geen spiegeling. De scène gebruikt (x rechts, z van de camera af); op de kaart staat de camera onderaan, dus kaart-y = -z.
+    # Bij een zuivere draaiing (0° of 180°) correleren beide assen met dezelfde teken: corr(x_est, x) * corr(y_est, -z) > 0.
+    c = np.corrcoef(est[:, 0], truth[:, 0])[0, 1] * np.corrcoef(est[:, 1], -truth[:, 1])[0, 1]
+    assert c > 0.5, c
+
+
+def test_auto_calibration_refuses_bad_data():
+    from court_calibration.auto import AutoCalError, estimate_auto
+    rng = np.random.default_rng(0)
+    feet = np.c_[rng.uniform(100, 800, 100), np.full(100, 600.0) + rng.normal(0, 3, 100)]
+    heads = feet - [0, 120]
+    with pytest.raises(AutoCalError):
+        estimate_auto(feet, heads, np.full(100, 50.0), 1920, 1080, 70, 1.78)  # alles op dezelfde diepte
+    with pytest.raises(AutoCalError):
+        estimate_auto(feet[:10], heads[:10], np.full(10, 50.0), 1920, 1080, 70, 1.78)  # te weinig data
+
+
+def test_stabilizer_recovers_translation():
+    import cv2
+    from video_processing.stabilizer import CameraStabilizer
+    rng = np.random.default_rng(3)
+    base = cv2.GaussianBlur(rng.integers(0, 255, (1200, 1800), dtype=np.uint8), (0, 0), 2)
+    base = cv2.cvtColor(base, cv2.COLOR_GRAY2BGR)
+    stab = CameraStabilizer()
+    G = None
+    for dx in (0, 10, 20, 30):
+        frame = base[100:100 + 720, 100 + dx:100 + dx + 1280].copy()
+        G = stab.update(frame, np.zeros((0, 4)))
+    # frame 4 is 30 px naar rechts gekeken -> punt (0,0) in dit frame ligt op (30,0) in het referentieframe
+    assert abs(G[0, 2] - 30) < 2 and abs(G[1, 2]) < 2
+
+
+def _track(tid, t0, t1, p0, vel, color, dt=0.2, noise=0.0, seed=0):
+    from player_tracking.stitching import summarize
+    rng = np.random.default_rng(seed)
+    ts = np.arange(t0, t1 + 1e-9, dt)
+    ps = np.array(p0)[None] + np.outer(ts - t0, vel) + rng.normal(0, noise, (len(ts), 2))
+    return summarize(tid, ts, ps, np.array(color, np.float32))
+
+
+def test_stitching_links_same_player_not_others():
+    from player_tracking.stitching import stitch
+    navy, white = [40, 128, 110], [210, 128, 128]
+    a = _track(1, 0, 5, [2, 2], [1.0, 0.0], navy)            # loopt naar rechts, eindigt (7, 2)
+    b = _track(2, 6.0, 10, [8.0, 2.0], [1.0, 0.0], navy)      # begint vlak bij de verwachte plek, zelfde shirt -> zelfde speler
+    c = _track(3, 6.0, 10, [7.5, 2.4], [0.0, 0.0], white)     # ander shirt op ongeveer dezelfde plek -> NIET koppelen
+    d = _track(4, 2.0, 9, [12, 8], [0.0, -0.2], navy)         # gelijktijdig met a (overlap) -> nooit koppelen
+    m = stitch([a, b, c, d])
+    assert m[2] == 1 and m[1] == 1                            # b wordt a
+    assert m[3] == 3 and m[4] == 4                            # c en d blijven zichzelf
+
+
+def test_stitching_respects_gap_and_distance():
+    from player_tracking.stitching import stitch
+    col = [60, 130, 120]
+    a = _track(1, 0, 3, [1, 1], [0, 0], col)
+    far = _track(2, 3.5, 6, [15, 8], [0, 0], col)             # 14 m verderop binnen 0,5 s: onmogelijk
+    late = _track(3, 20, 25, [1, 1.2], [0, 0], col)           # te lang weg
+    ok = _track(4, 4.0, 8, [1.4, 1.1], [0, 0], col)
+    m = stitch([a, far, late, ok])
+    assert m[2] == 2 and m[3] == 3 and m[4] == 1
+
+
+def test_stitching_chain_of_three():
+    from player_tracking.stitching import stitch
+    col = [200, 130, 125]
+    a = _track(5, 0, 2, [0, 0], [1, 0], col); b = _track(9, 2.6, 4, [2.6, 0], [1, 0], col); c = _track(12, 4.7, 7, [4.7, 0], [1, 0], col)
+    m = stitch([c, a, b])                                     # volgorde van aanleveren maakt niet uit
+    assert m[5] == m[9] == m[12] == 5
+
+
+def test_smoothing_and_hampel_reduce_noise_without_lag():
+    from player_tracking.stitching import hampel, smooth_positions
+    rng = np.random.default_rng(1)
+    ts = np.arange(0, 10, 0.1)
+    truth = np.stack([2 * ts, 0.5 * np.sin(ts)], axis=1)       # 2 m/s rechtdoor + zachte slinger
+    noisy = truth + rng.normal(0, 0.3, truth.shape)
+    noisy[40] += [4, -3]                                      # uitschieter
+    sm = smooth_positions(ts, hampel(ts, noisy), 0.3)
+    assert np.sqrt(np.mean((sm - truth) ** 2)) < 0.5 * np.sqrt(np.mean((noisy - truth) ** 2))
+    assert np.linalg.norm(sm[40] - truth[40]) < 0.4           # uitschieter weg
+    assert abs(sm[50, 0] - truth[50, 0]) < 0.15                # geen vertraging (symmetrisch filter)

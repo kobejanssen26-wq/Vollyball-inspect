@@ -16,6 +16,7 @@ from player_detection.detector import build_detector, resolve_device
 from player_tracking.tracker import PlayerTracker
 from team_detection.team_classifier import torso_color_lab
 from video_processing.reader import iter_frames, probe
+from video_processing.stabilizer import CameraStabilizer
 
 ProgressCB = Callable[[dict], None]
 
@@ -29,6 +30,7 @@ def run_analysis(video: Path, out_dir: Path, s: Settings, progress: ProgressCB, 
     progress({"state": "loading_model", "message": f"Model laden ({s.model}) op {resolve_device(s.device)}…"})
     detector = build_detector(s)
     tracker = PlayerTracker(s, info.fps)
+    stab = CameraStabilizer(s.crop) if s.stabilize_camera else None
 
     frames: list[dict] = []
     n_det = 0
@@ -45,7 +47,10 @@ def run_analysis(video: Path, out_dir: Path, s: Settings, progress: ProgressCB, 
             lab = torso_color_lab(frame, np.array([x1, y1, x2, y2]))
             rows.append([int(tid), round(float(x1), 1), round(float(y1), 1), round(float(x2), 1), round(float(y2), 1),
                          round(float(conf), 3), [round(c, 1) for c in lab] if lab else None])
-        frames.append({"i": idx, "t": round(t, 4), "d": rows})
+        fr = {"i": idx, "t": round(t, 4), "d": rows}
+        if stab is not None:
+            fr["cam"] = [round(float(v), 7) for v in stab.update(frame, dets).ravel()]   # frame -> referentieframe
+        frames.append(fr)
         done += 1
         el = time.time() - t0
         progress({"state": "running", "processed": done, "total": n_sampled, "fps": round(done / el, 2) if el else 0,
@@ -56,7 +61,7 @@ def run_analysis(video: Path, out_dir: Path, s: Settings, progress: ProgressCB, 
     raw = {"video": info.to_dict(), "stride": s.frame_stride, "frames": frames,
            "processing": {"elapsed_s": round(elapsed, 2), "frames_processed": done,
                           "fps": round(done / elapsed, 2) if elapsed else 0,
-                          "raw_detections": n_det, "device": resolve_device(s.device), "model": s.model}}
+                          "raw_detections": n_det, "camera_tracking_failures": stab.failed if stab else None, "device": resolve_device(s.device), "model": s.model}}
     (out_dir / "raw.json").write_text(json.dumps(raw, separators=(",", ":")), encoding="utf-8")
     progress({"state": "done", "message": "Klaar.", "processed": done, "total": n_sampled, "elapsed_s": round(elapsed, 1)})
     return {"stopped": False}

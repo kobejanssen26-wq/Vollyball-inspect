@@ -66,9 +66,9 @@ def video_path(job_id: str) -> Path:
     return job_dir(job_id) / "video.mp4"
 
 
-def load_cal(job_id: str) -> CourtCalibration | None:
+def load_cal(job_id: str) -> tuple[CourtCalibration | None, float | None]:
     d = read_json(job_dir(job_id) / "calibration.json")
-    return CourtCalibration.from_dict(d) if d else None
+    return (CourtCalibration.from_dict(d), d.get("t")) if d else (None, None)
 
 
 # ---------- instellingen ----------
@@ -152,7 +152,7 @@ def put_calibration(job_id: str, body: dict = Body(...)):
         cal = CourtCalibration.from_dict(body)
     except (CalibrationError, KeyError, TypeError, ValueError) as e:
         raise HTTPException(400, f"Kalibratie ongeldig: {e}")
-    write_json(job_dir(job_id) / "calibration.json", {"points_px": cal.points_px, "landmarks": cal.landmarks})
+    write_json(job_dir(job_id) / "calibration.json", {"points_px": cal.points_px, "landmarks": cal.landmarks, "t": body.get("t")})
     return cal.to_dict()
 
 
@@ -243,7 +243,8 @@ def run_result(job_id: str, run_id: str):
     if raw is None:
         raise HTTPException(404, "Deze analyse heeft (nog) geen resultaat.")
     s = Settings.from_dict(read_json(rd / "settings.json", {}))
-    return JSONResponse(build_result(raw, s, load_cal(job_id)))
+    cal, cal_t = load_cal(job_id)
+    return JSONResponse(build_result(raw, s, cal, cal_t))
 
 
 @app.put("/api/jobs/{job_id}/runs/{run_id}/settings")
@@ -253,7 +254,8 @@ def update_run_view_settings(job_id: str, run_id: str, body: dict = Body(...)):
     cur = Settings.from_dict(read_json(rd / "settings.json", {}))
     new = Settings.from_dict({**cur.to_dict(), **{k: v for k, v in body.items() if k in
                              {"court_margin_m", "filter_outside_court", "max_players_per_team", "team_colors", "team_names",
-                              "team_shirt_colors", "min_track_frames", "animation_speed", "max_interp_gap_s"}}})
+                              "team_shirt_colors", "min_track_frames", "animation_speed", "max_interp_gap_s",
+                              "auto_calibrate", "person_height_m", "fov_deg"}}})
     write_json(rd / "settings.json", new.to_dict())
     return new.to_dict()
 

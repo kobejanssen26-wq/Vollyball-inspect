@@ -27,14 +27,21 @@ class CalibrationError(ValueError):
     pass
 
 
-@dataclass
 class CourtCalibration:
-    points_px: list[list[float]]          # [[x,y],...] in originele video-pixels
-    landmarks: list[str]                  # sleutel in LANDMARKS per punt
-    H: np.ndarray = field(init=False)     # beeld -> veld
-    rms_error_m: float = field(init=False)
+    """Beeld(referentieframe) -> veld (meter). Twee bronnen:
+    - 'manual': >=4 aangeklikte veldpunten (points_px, landmarks)
+    - 'auto'  : geschat uit de spelers zelf (zie court_calibration.auto); geen punten."""
 
-    def __post_init__(self) -> None:
+    def __init__(self, points_px: list[list[float]] | None = None, landmarks: list[str] | None = None,
+                 H: np.ndarray | None = None, source: str = "manual", diag: dict | None = None):
+        self.points_px = points_px or []
+        self.landmarks = landmarks or []
+        self.source = source
+        self.diag = diag or {}
+        self.rms_error_m: float | None = None
+        if H is not None:
+            self.H = np.asarray(H, dtype=np.float64)
+            return
         if len(self.points_px) != len(self.landmarks):
             raise CalibrationError("Aantal punten en veldpunten komt niet overeen.")
         if len(self.points_px) < 4:
@@ -48,10 +55,10 @@ class CourtCalibration:
         dst = np.array([LANDMARKS[l] for l in self.landmarks], dtype=np.float64)
         if _max_collinear(dst):
             raise CalibrationError("De gekozen veldpunten liggen (bijna) op één lijn; kies punten verspreid over het veld.")
-        H, _ = cv2.findHomography(src, dst, 0)
-        if H is None or not np.isfinite(H).all() or abs(np.linalg.det(H)) < 1e-12:
+        Hm, _ = cv2.findHomography(src, dst, 0)
+        if Hm is None or not np.isfinite(Hm).all() or abs(np.linalg.det(Hm)) < 1e-12:
             raise CalibrationError("Kon geen geldige homography berekenen uit deze punten.")
-        self.H = H
+        self.H = Hm
         proj = self.project(src)
         self.rms_error_m = float(np.sqrt(np.mean(np.sum((proj - dst) ** 2, axis=1))))
 
@@ -59,17 +66,25 @@ class CourtCalibration:
         pts = np.asarray(pts_px, dtype=np.float64).reshape(-1, 1, 2)
         return cv2.perspectiveTransform(pts, self.H).reshape(-1, 2)
 
+    def with_points(self, new_points_px: list[list[float]]) -> "CourtCalibration":
+        """Zelfde veldpunten, andere beeldcoördinaten (bv. omgerekend naar het camera-referentieframe)."""
+        return CourtCalibration(new_points_px, list(self.landmarks))
+
     def warnings(self) -> list[str]:
         w = []
-        if len(self.points_px) == 4:
+        if self.source == "auto":
+            w.append("Veld automatisch geschat uit de spelers (nauwkeurigheid grofweg ±1–2 m, de veldpositie en netlijn zijn een inschatting).")
+            w += self.diag.get("warnings", [])
+        elif len(self.points_px) == 4:
             w.append("Kalibratie met precies 4 punten: er is geen controle op de nauwkeurigheid. Gebruik 5+ punten voor een foutschatting.")
-        elif self.rms_error_m > 0.5:
+        elif self.rms_error_m is not None and self.rms_error_m > 0.5:
             w.append(f"Kalibratiefout is groot (RMS {self.rms_error_m:.2f} m). Controleer de aangeklikte punten.")
         return w
 
     def to_dict(self) -> dict:
-        return {"points_px": self.points_px, "landmarks": self.landmarks,
-                "rms_error_m": round(self.rms_error_m, 4), "H": self.H.tolist(), "warnings": self.warnings()}
+        return {"source": self.source, "points_px": self.points_px, "landmarks": self.landmarks,
+                "rms_error_m": None if self.rms_error_m is None else round(self.rms_error_m, 4),
+                "H": self.H.tolist(), "warnings": self.warnings(), "diag": self.diag}
 
     @classmethod
     def from_dict(cls, d: dict) -> "CourtCalibration":

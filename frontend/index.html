@@ -31,13 +31,14 @@
 </section>
 
 <section id="tab-calib" class="tab">
-  <h2>Veldkalibratie (voor het bovenaanzicht)</h2>
+  <h2>Veldkalibratie <small class="hint">— optioneel: standaard schat de AI het veld zelf</small></h2>
   <p class="hint">Klik op het beeld minstens <b>4</b> herkenbare punten van het veld (hoeken, netpalen aan de zijlijn, 3m-lijnen op de zijlijn) en kies per punt welk veldpunt het is.
      Meer punten (5+) geeft een foutschatting. Het veld is 18 × 9 m; het net staat op x = 9. Punten buiten het beeld kun je niet gebruiken — kies dan andere herkenbare punten.</p>
   <div class="row">
     <label>Tijdstip <input type="range" id="cal-t" min="0" max="1" step="0.1" value="0"></label>
     <span id="cal-tl">0.0 s</span>
     <button id="cal-clear">Alle punten wissen</button>
+    <button id="cal-auto">Handmatige kalibratie verwijderen (automatisch gebruiken)</button>
     <button id="cal-save" class="primary">Kalibratie opslaan</button>
     <label><input type="checkbox" id="cal-crop" checked> toon uitsnede</label>
   </div>

@@ -40,6 +40,15 @@ class Settings:
     match_thresh: float = _f(0.8, "Tracker: match-drempel", "Tracking", "", min=0.1, max=0.99, step=0.05)
     min_track_frames: int = _f(8, "Minimum track-lengte (gesamplede frames)", "Tracking", "Kortere tracks worden als ruis verwijderd.", min=1)
 
+    # --- Kalibratie (veld → bovenaanzicht) ---
+    auto_calibrate: bool = _f(True, "Veld automatisch schatten (geen punten klikken)", "Kalibratie",
+                              "Schat camerahoek en veld uit de spelers zelf. Een handmatige kalibratie (stap 2) heeft voorrang als die er is.")
+    person_height_m: float = _f(1.78, "Aangenomen spelerlengte (m)", "Kalibratie", "Bepaalt de schaal van de automatische schatting.", min=1.4, max=2.2, step=0.01)
+    fov_deg: float = _f(70.0, "Gezichtsveld camera, lange zijde (graden)", "Kalibratie",
+                        "Telefoon-hoofdcamera ≈ 65–75°. Fout hierin vertekent de afstanden in de diepte.", min=30, max=120, step=1)
+    stabilize_camera: bool = _f(True, "Camerabeweging volgen (handheld / pannen / zoomen)", "Kalibratie",
+                                "Volgt de achtergrond zodat het bovenaanzicht stabiel blijft als de camera beweegt.")
+
     # --- Spelerfiltering ---
     court_margin_m: float = _f(1.5, "Marge buiten het veld (meter)", "Spelerfiltering",
                                "Personen verder dan dit buiten het veld (publiek, bank, scheids) worden weggefilterd. Vereist kalibratie.", min=0, max=10, step=0.5)
