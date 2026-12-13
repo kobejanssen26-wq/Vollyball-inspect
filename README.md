@@ -78,6 +78,8 @@ node --test app/tests/*.test.mjs          # browser-engine: tracker, stabilizer,
 python -m pytest -q tests                 # Python-engine
 E2E_OUT=/tmp/ui node app/tests/e2e_ui.mjs [--analyze] [--wide] [--quality=fast] [--len=30] [--start=8]   # hele interface in headless Chromium (Playwright), met schermafbeeldingen
 node app/tests/e2e_engine.mjs [video.mp4] # alleen de engine in een echte browser
+E2E_OUT=/tmp/replay node app/tests/e2e_replay.mjs [--wide]   # 3D-replay: figuren, lijst met bewegingen, springen, inzoomen (met een nagemaakte smash)
+node app/tests/e2e_pose.mjs clip.mp4 raw.json [maxBeelden] [referentie.json]   # houdingsstap in een echte browser (optioneel vergeleken met een Python-referentie)
 python tools/make_fixtures.py             # 'golden' testdata van Python voor de JS-tests opnieuw maken
 ```
 
