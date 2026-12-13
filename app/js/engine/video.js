@@ -30,7 +30,39 @@ export function loadVideo(fileOrUrl) {
   });
 }
 
+/**
+ * Een video zonder beeld: dezelfde eigenschappen als een <video> (tijd, afspelen, zoeken), zodat het resultaatscherm ook werkt
+ * als de video er niet (meer) is, bijvoorbeeld bij een bewaarde analyse. De klok loopt dan op de tijd van het toestel.
+ */
+export class VirtualVideo extends EventTarget {
+  constructor({ width, height, duration }) {
+    super();
+    this.virtual = true;
+    this.videoWidth = width; this.videoHeight = height; this.duration = duration;
+    this.readyState = 0; this.seeking = false; this.playbackRate = 1;
+    this._t = 0; this._playing = false; this._last = 0;
+  }
+  _tick() {
+    if (!this._playing) return;
+    const now = performance.now();
+    this._t = Math.min(this.duration, this._t + ((now - this._last) / 1000) * this.playbackRate);
+    this._last = now;
+    if (this._t >= this.duration) this._playing = false;
+  }
+  get currentTime() { this._tick(); return this._t; }
+  set currentTime(t) {
+    this._t = Math.max(0, Math.min(this.duration, Number(t) || 0));
+    this._last = performance.now();
+    setTimeout(() => this.dispatchEvent(new Event('seeked')), 0);
+  }
+  get paused() { this._tick(); return !this._playing; }
+  get ended() { this._tick(); return this._t >= this.duration - 1e-3; }
+  play() { this._tick(); this._playing = this._t < this.duration; this._last = performance.now(); return Promise.resolve(); }
+  pause() { this._tick(); this._playing = false; }
+}
+
 export function disposeVideo(v) {
+  if (v && v.virtual) { v.pause(); return; }
   try { v.pause(); } catch (e) { /* niets */ }
   if (v._objectUrl) { URL.revokeObjectURL(v._objectUrl); v._objectUrl = null; }
   v.removeAttribute('src'); v.load();

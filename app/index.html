@@ -30,6 +30,11 @@
         <button class="btn" id="demoBtn" type="button">Bekijk de voorbeeldanalyse</button>
         <div class="row"><span class="chip" id="engineChip"><span class="spinner"></span>AI-model laden</span></div>
       </div>
+      <section class="saved" id="savedBox" hidden aria-labelledby="savedTitle">
+        <h2 id="savedTitle">Eerdere analyses</h2>
+        <div class="saved-list" id="savedList"></div>
+        <p class="hint">Bewaard op dit toestel. De video zelf wordt niet bewaard: kies hem later opnieuw om het beeld erbij te zien.</p>
+      </section>
       <details class="tips">
         <summary>Zo film je het best</summary>
         <ul>
@@ -119,6 +124,8 @@
       <div class="res-main">
         <div class="stage-video" id="stageVideo"><canvas id="videoCanvas"></canvas><canvas id="boxCanvas"></canvas>
           <div class="overlay-tr"><button class="pill-btn" id="boxToggle" type="button" aria-pressed="true">Vakjes</button></div>
+          <div class="novideo" id="noVideo" hidden><span>De video is niet bewaard.</span><button class="pill-btn" id="attachBtn" type="button">Video erbij kiezen</button></div>
+          <input id="attachInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" class="sr" aria-label="Kies de video bij deze analyse">
         </div>
         <div class="stage-court" id="stageCourt"><canvas id="courtCanvas"></canvas>
           <div class="overlay-tl"><div class="seg compact" id="modeSeg" role="group" aria-label="Weergave"><button type="button" data-mode="2d" aria-pressed="true">2D</button><button type="button" data-mode="3d" aria-pressed="false">3D</button></div></div>

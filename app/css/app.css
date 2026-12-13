@@ -247,3 +247,20 @@ details.tips ul { margin: 0; padding: 0 16px 16px 34px; display: grid; gap: 8px;
 #engineChip { cursor: default; } #engineChip.err { cursor: pointer; }
 .home-wrap > * { flex: none; }
 input[type=range] { accent-color: #eaf0f6; }
+
+/* ---------- bewaarde analyses en resultaat zonder video ---------- */
+.saved { display: grid; gap: 10px; }
+.saved h2 { font-family: var(--font-display); font-weight: 800; font-size: 20px; letter-spacing: .03em; text-transform: uppercase; }
+.saved-list { display: grid; gap: 8px; }
+.saved-item { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: stretch; }
+.saved-open { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: center; text-align: left; padding: 8px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); color: inherit; cursor: pointer; min-height: 64px; font: inherit; }
+.saved-thumb { width: 84px; height: 54px; object-fit: cover; border-radius: 8px; background: #070b0f; display: block; }
+.saved-text { display: grid; gap: 2px; min-width: 0; }
+.saved-text b { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.saved-text small { color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.saved-del { min-width: 48px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); color: var(--ink-2); cursor: pointer; font: inherit; font-weight: 600; font-size: 13px; display: grid; place-items: center; }
+.saved-del svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.saved-del.sure { padding: 0 12px; color: var(--bad); border-color: rgba(239,90,91,.55); }
+.novideo { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 8px; text-align: center; color: var(--ink-2); font-size: 14px; }
+.novideo .pill-btn { color: var(--ink); }
+.res-main.novid > .stage-video { height: 72px; aspect-ratio: auto; max-height: none; }

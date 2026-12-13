@@ -15,7 +15,9 @@ geschat uit de spelers zelf.
 3. Wacht tot de analyse klaar is (houd het scherm open). Daarna zie je video en bovenaanzicht naast elkaar, met 2D/3D, sporen,
    teamvorm, een warmtekaart en per speler tijd, afstand en snelheid. Tik op een speler (in de video, op het veld of in de strook)
    om die te volgen.
-4. Klopt het veld niet met wat je ziet? Op het tabblad *Betrouwbaarheid* kun je het veld draaien, spiegelen, verschuiven en schalen;
+4. De analyse wordt bewaard op je toestel (alleen de uitkomst en een klein voorbeeldbeeld, niet de video). Op het startscherm staat
+   ze dan onder *Eerdere analyses*; openen kan zonder opnieuw te rekenen, en met *Video erbij kiezen* komt het beeld erbij.
+5. Klopt het veld niet met wat je ziet? Op het tabblad *Betrouwbaarheid* kun je het veld draaien, spiegelen, verschuiven en schalen;
    de spelers blijven staan waar ze staan.
 
 Tips voor een goede analyse: een vaste camera, het hele veld in beeld, spelers zo groot mogelijk in beeld, en een stuk waarin
@@ -74,7 +76,7 @@ app/                    de web-app (alles wat in de browser draait)
   index.html, css/
   js/app.js             opstart en koppeling van de schermen
   js/engine/            detector, tracker (ByteTrack), stabilizer, kalibratie (veldschatting), stitching, teams, bouwer, pijplijn, video
-  js/ui/                startscherm, voorbereiden, analyseren, resultaat, instellingen, veld (2D/3D), grafieken
+  js/ui/                startscherm, voorbereiden, analyseren, resultaat, instellingen, veld (2D/3D), grafieken, bewaarde analyses (IndexedDB)
   js/data.js            weergavegegevens: interpolatie, warmtekaart, omhulling
   sample/               voorbeeldvideo en -analyse
   tests/                node-tests, fixtures, end-to-end

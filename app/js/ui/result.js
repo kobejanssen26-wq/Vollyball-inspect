@@ -1,5 +1,5 @@
 // Resultaatscherm: video en bovenaanzicht gelijktijdig, tijdbalk, spelerkeuze, statistiek, warmtekaart en betrouwbaarheid.
-import { S, $, $$, h, nl, fmtDur, fmtClock, clamp, toast, on, ICON, note, store } from './util.js';
+import { S, $, $$, h, nl, fmtDur, fmtClock, clamp, toast, on, emit, ICON, note, store } from './util.js';
 import { CourtRenderer } from './court.js';
 import { drawSparkline, drawHeatRamp } from './charts.js';
 import { playersAt, trailOf, heatmap, fmtTime, buildView, meanPositions, HEAT } from '../data.js';
@@ -29,13 +29,25 @@ export function showResultData({ raw, title }) {
   sc.min = String(v.t0); sc.max = String(Math.max(v.tEnd, v.t0 + 0.1)); sc.value = String(v.t0);
   C.t = v.t0; C.playing = false; C.sparkP = -1; C.present = '';
   S.video.pause(); setPlayIcon();
-  // elke keer dat er een nieuw videobeeld klaar is, het scherm opnieuw tekenen (anders blijft het beeld zwart tot je op afspelen tikt)
-  S.video.onseeked = S.video.oncanplay = S.video.onloadeddata = () => { C.dirty = true; };
+  bindVideo();
   seek(v.t0);
   $('speedBtn').textContent = speedLabel(S.ui.speed);
   setTab('field');
   startLoop();
 }
+
+// Elke keer dat er een nieuw videobeeld klaar is, het scherm opnieuw tekenen (anders blijft het beeld zwart tot je op afspelen tikt).
+// Zonder echte video (bewaarde analyse) komt er een melding met een knop om de video erbij te kiezen.
+const markDirty = () => { C.dirty = true; };
+function bindVideo() {
+  const v = S.video, none = !!v.virtual;
+  for (const ev of ['seeked', 'canplay', 'loadeddata']) v.addEventListener(ev, markDirty);   // dezelfde functie wordt maar één keer gekoppeld
+  $('noVideo').hidden = !none;
+  $('boxToggle').hidden = none;
+  document.querySelector('.res-main').classList.toggle('novid', none);
+}
+/** Aanroepen nadat bij een bewaarde analyse de echte video is gekozen. */
+export function videoAttached() { bindVideo(); seek(C.t); C.dirty = true; requestAnimationFrame(resizeAll); }
 
 export function rebuild({ reuseCal = false } = {}) {
   const prev = S.result;
@@ -134,6 +146,12 @@ function drawVideo(players) {
   const [cx, cy, cw, ch] = crop, sc = Math.min(W / cw, H / ch), dw = cw * sc, dh = ch * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
   const vctx = cv.getContext('2d');
   vctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (v.virtual) {                                                 // geen beeld: donker vlak, de melding staat er als gewone tekst bovenop
+    vctx.fillStyle = '#070b0f'; vctx.fillRect(0, 0, W, H);
+    ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+    C.vboxes = [];
+    return;
+  }
   if (blank) { vctx.fillStyle = '#070b0f'; vctx.fillRect(0, 0, W, H); }
   if (v.readyState >= 2 && !v.seeking) {
     try { vctx.drawImage(v, cx, cy, cw, ch, ox, oy, dw, dh); } catch (e) { /* beeld nog niet beschikbaar */ }
@@ -303,6 +321,7 @@ function adjust(kind) {
   else if (shift[kind]) a[shift[kind][0]] = Math.round((a[shift[kind][0]] + shift[kind][1]) * 100) / 100;
   S.settings.courtAdjust = a;
   rebuild({ reuseCal: true });
+  emit('adjust', S.settings.courtAdjust);
 }
 
 // ---------------------------------------------------------------- koppelingen
@@ -335,7 +354,7 @@ export function initResult({ onBack, onSettings }) {
   $('heatSubject').addEventListener('change', (e) => { S.ui.heatSubject = e.target.value; renderHeat(); });
   $('copyStats').addEventListener('click', copyStats);
   $$('[data-adj]').forEach((b) => b.addEventListener('click', () => adjust(b.dataset.adj)));
-  $('adjScale').addEventListener('input', (e) => { S.settings.courtAdjust = { ...S.settings.courtAdjust, scale: Number(e.target.value) }; $('adjScaleVal').textContent = `${Math.round(e.target.value * 100)}%`; clearTimeout(C.adjT); C.adjT = setTimeout(() => rebuild({ reuseCal: true }), 120); });
+  $('adjScale').addEventListener('input', (e) => { S.settings.courtAdjust = { ...S.settings.courtAdjust, scale: Number(e.target.value) }; $('adjScaleVal').textContent = `${Math.round(e.target.value * 100)}%`; clearTimeout(C.adjT); C.adjT = setTimeout(() => { rebuild({ reuseCal: true }); emit('adjust', S.settings.courtAdjust); }, 120); });
 
   // tikken op het veld of de video kiest een speler; in 3D draaien door te slepen
   const cc = $('courtCanvas');

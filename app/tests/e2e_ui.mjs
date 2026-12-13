@@ -148,6 +148,40 @@ if (has('analyze')) {
   console.log('  na opnieuw:', JSON.stringify(again));
   if (flag('start', null) !== null && !/^0:0[1-9]|^0:[1-5]\d|^[1-9]:/.test(again.range)) problems.push(`[test] beginpunt niet onthouden: ${again.range}`);
   await shot('25_opnieuw_voorbereiden');
+
+  step('bewaarde analyse: openen zonder video, afspelen, video erbij kiezen');
+  await page.click('#prepBack');
+  await page.waitForSelector('#v-home:not([hidden])');
+  await page.waitForSelector('#savedBox:not([hidden])', { timeout: 5000 });
+  console.log('  bewaard:', (await text('#savedList .saved-text')).replace(/\n/g, ' | '), '| aantal:', await page.locator('#savedList .saved-item').count());
+  await shot('26_start_met_bewaard');
+  await page.click('#savedList .saved-open');
+  await page.waitForSelector('#v-result:not([hidden])');
+  await page.waitForTimeout(800);
+  const noVid = await page.locator('#noVideo').isVisible();
+  console.log('  melding "video niet bewaard" zichtbaar:', noVid);
+  if (!noVid) problems.push('[test] bewaarde analyse zonder video toont geen melding');
+  await shot('27_bewaard_zonder_video');
+  const t0 = await text('#timeNow');
+  await page.click('#playBtn');
+  await page.waitForTimeout(1500);
+  const t1 = await text('#timeNow');
+  await page.click('#playBtn');
+  console.log('  klok zonder video:', t0, '->', t1);
+  if (t0 === t1) problems.push('[test] de klok loopt niet zonder video');
+  await page.setInputFiles('#attachInput', demoVideo);
+  await page.waitForTimeout(1500);
+  const noVid2 = await page.locator('#noVideo').isVisible();
+  console.log('  na video kiezen: melding zichtbaar:', noVid2);
+  if (noVid2) problems.push('[test] melding blijft staan na het kiezen van de video');
+  await shot('28_bewaard_met_video');
+  step('bewaarde analyse verwijderen');
+  await page.click('#resBack');
+  await page.waitForSelector('#savedBox:not([hidden])');
+  await page.click('#savedList .saved-del');
+  await page.click('#savedList .saved-del');
+  await page.waitForTimeout(600);
+  console.log('  na verwijderen zichtbaar:', await page.locator('#savedBox').isVisible());
 }
 
 console.log(`\nproblemen in de browser: ${problems.length}`);

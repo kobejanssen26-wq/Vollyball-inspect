@@ -4,9 +4,10 @@ import { ensureEngine } from './ui/engine.js';
 import { initHome } from './ui/home.js';
 import { initPrepare, openPrepare, planChoice } from './ui/prepare.js';
 import { runAnalysisView } from './ui/analyze.js';
-import { initResult, showResultData, rebuild, stopPlayback } from './ui/result.js';
+import { initResult, showResultData, rebuild, stopPlayback, videoAttached } from './ui/result.js';
+import { saveAnalysis, loadAnalysis, updateMeta, makeThumb } from './ui/library.js';
 import { loadSettings, initSettings, openSheet, CAL_KEYS } from './ui/settings.js';
-import { loadVideo, disposeVideo } from './engine/video.js';
+import { loadVideo, disposeVideo, VirtualVideo } from './engine/video.js';
 import { ADJUST_DEFAULT } from './engine/settings.js';
 
 const nextPaint = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -16,7 +17,7 @@ function showError(id, msg) { const el = $(id); el.textContent = msg; el.hidden 
 function setVideo(v, name, isDemo) {
   const old = S.video;
   S.video = v; S.videoName = name; S.videoIsDemo = isDemo;
-  $('videoHost').replaceChildren(v);
+  if (v instanceof Node) $('videoHost').replaceChildren(v); else $('videoHost').replaceChildren();   // een VirtualVideo heeft geen element
   if (old && old !== v) disposeVideo(old);
 }
 
@@ -33,7 +34,7 @@ async function onPickFile(file) {
   try {
     const v = await loadVideo(file);
     setVideo(v, file.name || 'Video', false);
-    S.crop = null; S.raw = null; S.lastChoice = null;
+    S.crop = null; S.raw = null; S.lastChoice = null; S.libraryId = null;
     go('prepare');
     await openPrepare();
   } catch (e) {
@@ -52,6 +53,7 @@ async function onDemo() {
     const [buf, raw] = await Promise.all([vres.arrayBuffer(), rres.json()]);
     const v = await loadVideo(new Blob([buf], { type: 'video/mp4' }));
     setVideo(v, 'Voorbeeldanalyse', true);
+    S.libraryId = null;
     openResult(raw, 'Voorbeeldanalyse');
   } catch (e) {
     console.error(e);
@@ -70,6 +72,7 @@ async function onStart(plan) {
   }
   S.settings.courtAdjust = { ...ADJUST_DEFAULT };
   S.lastChoice = planChoice();
+  S.libraryId = null;
   let out;
   try { out = await runAnalysisView({ ...S.settings, ...plan }); } catch (e) {
     console.error(e);
@@ -83,7 +86,50 @@ async function onStart(plan) {
     showError('prepError', 'Er zijn te weinig beelden geanalyseerd om iets te laten zien. Laat de analyse langer doorlopen.');
     return;
   }
+  const thumb = await makeThumb(S.video, out.raw.crop, out.raw.frames[0].t + 0.5);
   openResult(out.raw, S.videoName);
+  remember(out.raw, thumb);
+}
+
+// ---------------------------------------------------------------- bewaren en opnieuw openen
+async function remember(raw, thumb) {
+  try {
+    const t0 = raw.frames[0].t, t1 = raw.frames[raw.frames.length - 1].t;
+    S.libraryId = await saveAnalysis({ title: S.videoName, thumb, range: [t0, t1], video: raw.video, players: S.result ? S.result.stats.tracks_players : null, choice: S.lastChoice, courtAdjust: S.settings.courtAdjust }, raw);
+    toast('Analyse bewaard op dit toestel', 1800);
+  } catch (e) { console.warn('bewaren mislukt', e); }
+}
+
+async function onOpenSaved(id) {
+  showError('homeError', '');
+  try {
+    const rec = await loadAnalysis(id);
+    if (!rec) throw new Error('Deze analyse is niet meer beschikbaar.');
+    const { meta, raw } = rec;
+    setVideo(new VirtualVideo({ width: raw.video.width, height: raw.video.height, duration: raw.video.duration_s }), meta.title, false);
+    S.libraryId = id; S.lastChoice = meta.choice || null;
+    S.settings.courtAdjust = { ...ADJUST_DEFAULT, ...(meta.courtAdjust || {}) };
+    openResult(raw, meta.title);
+  } catch (e) {
+    console.error(e);
+    showError('homeError', (e && e.message) || 'De analyse kon niet geopend worden.');
+  }
+}
+
+async function onAttachVideo(file) {
+  try {
+    const v = await loadVideo(file);
+    const want = S.raw && S.raw.video;
+    if (want && (v.videoWidth !== want.width || v.videoHeight !== want.height || Math.abs(v.duration - want.duration_s) > 1.5)) {
+      disposeVideo(v);
+      toast('Dit lijkt een andere video dan bij deze analyse (andere afmetingen of lengte).', 4500);
+      return;
+    }
+    stopPlayback();
+    setVideo(v, S.videoName, false);
+    $('reanalyze').hidden = false;
+    videoAttached();
+  } catch (e) { toast((e && e.message) || 'De video kon niet geladen worden.', 4500); }
 }
 
 // ---------------------------------------------------------------- resultaat
@@ -96,7 +142,7 @@ function openResult(raw, title) {
     showError(S.videoIsDemo ? 'homeError' : 'prepError', `Het resultaat kon niet worden opgebouwd: ${(e && e.message) || e}`);
     return;
   }
-  $('reanalyze').hidden = S.videoIsDemo;
+  $('reanalyze').hidden = S.videoIsDemo || !!S.video.virtual;
 }
 
 async function onSettingsChange(keys) {
@@ -108,10 +154,18 @@ async function onSettingsChange(keys) {
 
 function boot() {
   loadSettings();
-  initHome({ onPickFile, onDemo });
+  initHome({ onPickFile, onDemo, onOpenSaved });
   initPrepare({ onBack: () => go('home'), onStart });
   initResult({ onBack: () => { stopPlayback(); go('home'); }, onSettings: openSheet });
   initSettings({ onChange: onSettingsChange });
+  $('attachBtn').addEventListener('click', () => $('attachInput').click());
+  $('attachInput').addEventListener('change', (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) onAttachVideo(f); });
+  let adjTimer = 0;
+  on('adjust', (a) => {                                      // handmatige veldcorrectie bewaren bij de bewaarde analyse
+    if (!S.libraryId) return;
+    const id = S.libraryId;
+    clearTimeout(adjTimer); adjTimer = setTimeout(() => updateMeta(id, { courtAdjust: a }).catch(() => {}), 500);
+  });
   $('reanalyze').addEventListener('click', () => { stopPlayback(); go('prepare'); openPrepare({ presetCrop: S.crop, preset: S.lastChoice }); });
   const chip = $('engineChip');
   on('engine', () => { chip.classList.toggle('err', S.engine.status === 'error'); if (S.engine.status === 'error') chip.title = 'Tik om opnieuw te proberen'; });
