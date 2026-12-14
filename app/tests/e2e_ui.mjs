@@ -1,6 +1,7 @@
 // End-to-end test van de hele interface op telefoonformaat (headless Chromium): start → voorbeeld → 2D/3D → statistiek → betrouwbaarheid,
 // en optioneel een eigen analyse van de voorbeeldvideo. Maakt schermafbeeldingen.
 // Gebruik:  E2E_OUT=<map> node app/tests/e2e_ui.mjs [--analyze] [--wide] [--vp=390x780] [--len=30] [--start=8] [--quality=fast]
+// Met E2E_DUMP_RAW=1 (en --analyze) wordt de ruwe analyse van de eigen run als raw.json in E2E_OUT gezet, om hem in Node na te rekenen.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
