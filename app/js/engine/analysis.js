@@ -9,8 +9,11 @@ import { estimateGround, applyH, AutoCalError, COURT_L, COURT_W } from './calib.
 import { summarize, stitch, smoothPositions, hampel } from './stitching.js';
 import { fitNetObs, spreadAlong } from './layout.js';
 import { normalizeSettings } from './settings.js';
-import { median, percentile, mul3, I3, kmeans2, labToHex } from './util.js';
+import { median, percentile, mul3, I3, labToHex } from './util.js';
+import { colorTeams, fuseTeams, labelAgreement } from './teamcolor.js';
 import { adjustMatrix, isIdentityAdjust, trackDistance, SMOOTH_SIGMA_S, AUTO_EXTRA_MARGIN_M } from './builder_legacy.js';
+
+export { colorTeams };
 
 const r1 = (x) => Math.round(x * 10) / 10, r2 = (x) => Math.round(x * 100) / 100;
 const DEG = Math.PI / 180;
@@ -20,6 +23,7 @@ const DEG = Math.PI / 180;
 const STILL_MIN_S = 8;
 const SHORT_ID_FRAMES = 16;                // nummers met minder beelden (±2 s) worden in lijsten verborgen, hun positie telt wel mee
 const GAP_FILL_S = 1.5;                    // zo lang mag een speler tussen twee metingen ontbreken om met een schatting te worden opgevuld
+const SPLIT_MARGIN = { hoog: 0.8, middel: 1.0, laag: 1.5, geen: 2.5 };   // m van de netlijn waarbinnen een stuk track nog 'twijfelachtig' heet
 const STITCH_MARGIN = 0.25;                // herkoppelen alleen als de koppeling ondubbelzinnig is (zie stitch)
 
 export const ROLE_LABEL = {
@@ -35,9 +39,6 @@ function clipped(box, W, H, crop) {
   if (crop) { const [cx0, cy0, cw, ch] = crop; c = c || y2 >= cy0 + ch - 2 || x1 <= cx0 + 1 || x2 >= cx0 + cw - 1; }
   return c;
 }
-const dist3 = (p, c) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
-/** Kleurruimte voor teams: tint (a, b) telt zwaarder dan lichtheid, die door schaduw, belichting en huid/haar varieert. */
-const teamFeat = (lab) => [0.15 * lab[0], lab[1] - 128, lab[2] - 128];
 
 /** Rol van een track op grond van beeldkenmerken alleen (voor het veld bekend is). */
 export function imageRole(f, fpsS) {
@@ -82,82 +83,71 @@ export function inheritStatic(feats, role, trackById, { gapS = 3.0, dxH = 0.25, 
 }
 
 /**
- * Twee kleurgroepen die best uit elkaar liggen, robuust tegen uitschieters (libero, scheidsrechter in wit, een gele hesje):
- * alle paren punten als beginpunt, een paar rondes 'getrimde' k-means (de 20% slechtst passende punten tellen niet mee voor
- * de middens) en de beste verhouding binnen/tussen met minstens 25% van het gewicht in elke groep.
+ * Wachtende spelers: wie lang (bijna) stilstaat lijkt op publiek, bank of scheidsrechter, maar een speler die even wacht (de ontvanger
+ * voor de opslag, iemand die bij een lange rally niet in de actie zit) beweegt ook nauwelijks. Het verschil is waar iemand staat:
+ * een speler staat tussen de bewegende spelers, op dezelfde vloer (zijn lengte in beeld past bij de diepte: h ≈ a·y + b, zoals bij de
+ * spelers rondom), rechtop. Publiek op tribunes of banken, een scheidsrechter op een stoeltje of een zittende wisselspeler voldoet
+ * daar niet aan. Geeft de id's van 'statisch' gemarkeerde tracks die toch spelers zijn.
  */
-function twoColourGroups(X, w, trim = 0.2) {
-  const n = X.length;
-  const totalW = w.reduce((a, b) => a + b, 0);
-  let best = null;
-  const run = (c0, c1) => {
-    let cs = [c0.slice(), c1.slice()];
-    let last = null;
-    for (let it = 0; it < 8; it++) {
-      const d = X.map((x) => [dist3(x, cs[0]), dist3(x, cs[1])]);
-      const lab = d.map((q) => (q[0] <= q[1] ? 0 : 1));
-      const dm = d.map((q, i) => q[lab[i]]);
-      const order = dm.map((_, i) => i).sort((i, j) => dm[i] - dm[j]);
-      let keepW = 0, cut = 0;
-      for (const i of order) { keepW += w[i]; cut++; if (keepW >= (1 - trim) * totalW) break; }
-      const keep = new Set(order.slice(0, cut));
-      const nc = [0, 1].map((g) => {
-        let sw = 0; const m = [0, 0, 0];
-        for (let i = 0; i < n; i++) if (keep.has(i) && lab[i] === g) { sw += w[i]; for (let k = 0; k < 3; k++) m[k] += w[i] * X[i][k]; }
-        return sw > 0 ? m.map((v) => v / sw) : cs[g];
-      });
-      const moved = dist3(nc[0], cs[0]) + dist3(nc[1], cs[1]);
-      cs = nc; last = { lab, dm, keep };
-      if (moved < 1e-3) break;
+export function rescueWaiting(feats, role, { minN = 6, minConf = 0.35, ratio = [0.65, 1.4], padX = 0.9, padFar = 0.5, padNear = 0.6, maxAspect = 0.85, maxConcurrent = 8 } = {}) {
+  const out = new Set();
+  const mov = [...feats.values()].filter((f) => role.get(f.id)?.role === 'kandidaat' && f.n >= 8 && f.conf >= 0.35 && f.h >= 14);
+  if (mov.length < 3) return out;
+  // Alleen als we weinig spelers tegelijk zien. Zie je al een volledige groep (≥ 9 tegelijk), dan weegt een gemiste wachtende speler minder
+  // dan het risico dat een scheidsrechter bij het net of een coach als speler meetelt.
+  const ev = [];
+  for (const f of mov) { ev.push([f.t0, 1]); ev.push([f.t1, -1]); }
+  ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let cur = 0, peak = 0;
+  for (const [, d] of ev) { cur += d; peak = Math.max(peak, cur); }
+  if (peak > maxConcurrent) return out;
+  const xs = mov.map((f) => f.cx), ys = mov.map((f) => f.cy);
+  const lo = (a) => (a.length >= 8 ? percentile(a, 5) : Math.min(...a)), hi = (a) => (a.length >= 8 ? percentile(a, 95) : Math.max(...a));
+  const x0 = lo(xs), x1 = hi(xs), y0 = lo(ys), y1 = hi(ys);
+  // lengte in beeld als functie van de voeten-y: Theil–Sen door de bewegende spelers (robuust voor een paar vreemde eenden);
+  // zonder genoeg spreiding in diepte telt de mediane lengte
+  const hMed = median(mov.map((f) => f.h));
+  let predict = () => hMed;
+  const span = y1 - y0;
+  if (span >= 0.35 * hMed && mov.length >= 5) {
+    const sl = [];
+    for (let i = 0; i < mov.length; i++) for (let j = i + 1; j < mov.length; j++) if (Math.abs(mov[i].cy - mov[j].cy) > 0.15 * hMed) sl.push((mov[i].h - mov[j].h) / (mov[i].cy - mov[j].cy));
+    if (sl.length >= 4) {
+      const a = median(sl), b = median(mov.map((f) => f.h - a * f.cy));
+      if (a > 0) predict = (y) => Math.max(0.3 * hMed, a * y + b);
     }
-    if (!last) return;
-    let wk = [0, 0], within = 0, wsum = 0;
-    for (let i = 0; i < n; i++) if (last.keep.has(i)) { wk[last.lab[i]] += w[i]; within += w[i] * last.dm[i]; wsum += w[i]; }
-    if (Math.min(wk[0], wk[1]) < 0.25 * wsum) return;
-    within /= Math.max(wsum, 1e-9);
-    const sep = dist3(cs[0], cs[1]);
-    if (sep < 1e-6) return;
-    const J = within / sep;
-    if (!best || J < best.J) best = { J, centers: cs, within, sep };
-  };
-  if (n < 2) return null;
-  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (dist3(X[i], X[j]) > 1e-6) run(X[i], X[j]);
-  return best;
+  }
+  for (const f of feats.values()) {
+    if (role.get(f.id)?.role !== 'statisch') continue;
+    if (f.n < minN || f.conf < minConf || f.aspect > maxAspect) continue;
+    const pad = f.h;
+    if (f.cx < x0 - padX * pad || f.cx > x1 + padX * pad || f.cy < y0 - padFar * pad || f.cy > y1 + padNear * pad) continue;     // niet ver vóór de voorste speler (scheids bij de paal)
+    const rt = f.h / predict(f.cy);
+    if (rt < ratio[0] || rt > ratio[1]) continue;
+    out.add(f.id);
+  }
+  return out;
 }
 
-/** Teams uit shirtkleur over identiteiten: {teams: Map id→0|1|-1, conf: Map, sepRatio, centers}. items: [{id, tor, w?}] */
-export function colorTeams(items, referenceHex = null) {
-  const teams = new Map(), conf = new Map();
-  const withCol = items.filter((i) => i.tor);
-  const none = () => { items.forEach((i) => { teams.set(i.id, -1); conf.set(i.id, 0); }); return { teams, conf, sepRatio: 0, centers: null }; };
-  if (withCol.length < 2) return none();
-  const X = withCol.map((i) => teamFeat(i.tor)), w = withCol.map((i) => i.w || 1);
-  let centers, within;
-  if (referenceHex && referenceHex.length >= 2) {
-    centers = referenceHex.slice(0, 2).map((h) => { const v = h.replace('#', ''); return teamFeat(rgbToLabLocal([0, 2, 4].map((k) => parseInt(v.slice(k, k + 2), 16)))); });
-    within = X.reduce((a, x) => a + Math.min(dist3(x, centers[0]), dist3(x, centers[1])), 0) / X.length;
-  } else {
-    const g = twoColourGroups(X, w);
-    if (!g) return none();
-    centers = g.centers; within = g.within;
+/**
+ * Niemand loopt tijdens het spel door het net: een identiteit die uit stukken bestaat die duidelijk aan beide kanten van het net staan,
+ * is door het aan elkaar koppelen van losse tracks ontstaan en bestaat uit twee verschillende mensen. Splitst zo'n identiteit per kant.
+ *   members: Map identiteit → [{tid, a, n}] (a = afstand van de track tot de netlijn in m, negatief = kant 0; n = aantal beelden).
+ * Geeft Map tid → nieuwe identiteit voor ALLE tracks van een gesplitste identiteit (de kleinste track-id van elke kant), anders leeg.
+ * Stukken binnen `margin` van de lijn tellen niet als 'duidelijk', ze volgen alleen het teken van a.
+ */
+export function splitAcrossNet(members, { margin = 1.0, minN = 4 } = {}) {
+  const out = new Map();
+  for (const [, list] of members) {
+    const known = list.filter((m) => Number.isFinite(m.a));
+    if (known.length < 2) continue;
+    const L = known.filter((m) => m.a < -margin), R = known.filter((m) => m.a > margin);
+    const w = (arr) => arr.reduce((sum, m) => sum + m.n, 0);
+    if (!L.length || !R.length || w(L) < minN || w(R) < minN) continue;
+    const sides = [known.filter((m) => m.a < 0), known.filter((m) => m.a >= 0)];
+    for (const g of sides) { const id = Math.min(...g.map((m) => m.tid)); for (const m of g) out.set(m.tid, id); }
   }
-  const sep = dist3(centers[0], centers[1]) || 1;
-  withCol.forEach((i, k) => {
-    const d0 = dist3(X[k], centers[0]), d1 = dist3(X[k], centers[1]);
-    const near = Math.min(d0, d1);
-    if (near > 3 * Math.max(within, 1)) { teams.set(i.id, -1); conf.set(i.id, 0); return; }       // valt buiten beide kleuren (libero, scheidsrechter)
-    teams.set(i.id, d0 <= d1 ? 0 : 1);
-    conf.set(i.id, Math.min(1, Math.max(0, Math.abs(d0 - d1) / sep)));
-  });
-  items.filter((i) => !i.tor).forEach((i) => { teams.set(i.id, -1); conf.set(i.id, 0); });
-  return { teams, conf, sepRatio: sep / Math.max(within, 1e-6), centers };
-}
-function rgbToLabLocal(rgb) {   // alleen voor vaste shirtkleuren uit de instellingen (zelden gebruikt)
-  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const [R, G, B] = rgb.map(lin);
-  const X = (0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / 0.95047, Y = 0.2126729 * R + 0.7151522 * G + 0.072175 * B, Z = (0.0193339 * R + 0.119192 * G + 0.9503041 * B) / 1.08883;
-  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
-  return [((116 * f(Y) - 16) * 255) / 100, 500 * (f(X) - f(Y)) + 128, 200 * (f(Y) - f(Z)) + 128];
+  return out;
 }
 
 /** Camera-regel voor de kaart: kijkt de camera vooral langs de breedte, dan onderaan; vooral langs de lengte, dan links. */
@@ -194,7 +184,7 @@ export function analyze(raw, settings, preset = null) {
   const s = normalizeSettings(settings);
   const ctx = {};
   let out = analyzeOnce(raw, s, preset, ctx);
-  if (ctx.extraMerges && ctx.extraMerges.size) { ctx.pass = 2; out = analyzeOnce(raw, s, preset, ctx); }
+  if ((ctx.extraMerges && ctx.extraMerges.size) || ctx.crossNet) { ctx.pass = 2; out = analyzeOnce(raw, s, preset, ctx); }
   return out;
 }
 
@@ -226,6 +216,8 @@ function analyzeOnce(raw, s, preset, ctx) {
   const role = new Map();                  // track-id → {role, why}
   for (const [id, f] of feats) { const [r, why] = imageRole(f, fpsS); role.set(id, { role: r, why }); }
   for (const t of tracks) if (!role.has(t.id)) role.set(t.id, { role: 'ruis', why: 'te kort' });
+  const rescued = rescueWaiting(feats, role);                 // stilstaand maar tussen de spelers op dezelfde vloer: een wachtende speler
+  for (const id of rescued) role.set(id, { role: 'kandidaat', why: 'wachtende speler' });
   inheritStatic(feats, role, trackById);
   const cand = [...feats.values()].filter((f) => role.get(f.id).role === 'kandidaat');
   dbg.rolesImage = [...role.values()].reduce((a, r) => { a[r.role] = (a[r.role] || 0) + 1; return a; }, {});
@@ -274,7 +266,19 @@ function analyzeOnce(raw, s, preset, ctx) {
   });
   const mapping = trackSumm.length > 1 ? stitch(trackSumm, unitM, { margin: STITCH_MARGIN }) : {};
   const idOf1 = (tid) => (mapping[tid] !== undefined ? mapping[tid] : tid);
-  const idOf = (tid) => { const a = idOf1(tid); return ctx.pass === 2 && ctx.extraMerges.has(a) ? ctx.extraMerges.get(a) : a; };
+  const idOfMerged = (tid) => { const a = idOf1(tid); return ctx.pass === 2 && ctx.extraMerges && ctx.extraMerges.has(a) ? ctx.extraMerges.get(a) : a; };
+  // Tweede ronde: een identiteit met stukken aan beide kanten van het (in ronde 1 gevonden) net bestaat uit twee mensen: splitsen
+  let splitMap = new Map();
+  if (ctx.pass === 2 && ctx.trackA) {
+    const members = new Map();
+    for (const t of candTracks) {
+      const id = idOfMerged(t.id);
+      if (!members.has(id)) members.set(id, []);
+      members.get(id).push({ tid: t.id, a: ctx.trackA.get(t.id), n: t.obs.length });
+    }
+    splitMap = splitAcrossNet(members, { margin: SPLIT_MARGIN[ctx.netConf1] || SPLIT_MARGIN.laag });
+  }
+  const idOf = (tid) => (splitMap.has(tid) ? splitMap.get(tid) : idOfMerged(tid));
   const nMerged = trackSumm.length ? trackSumm.length - new Set(trackSumm.map((x) => idOf(x.id))).size : 0;
   const ident = new Map();                 // identiteit → {id, obs[], tracks[]}
   for (const t of candTracks) {
@@ -282,7 +286,7 @@ function analyzeOnce(raw, s, preset, ctx) {
     if (!ident.has(id)) ident.set(id, { id, obs: [], tracks: [] });
     const it = ident.get(id);
     it.tracks.push(t.id);
-    for (const o of t.obs) it.obs.push({ ...o, pos: posOf(o) });
+    for (const o of t.obs) it.obs.push({ ...o, pos: posOf(o), tid: t.id });
   }
   for (const it of ident.values()) it.obs.sort((a, b) => a.t - b.t);
 
@@ -298,7 +302,7 @@ function analyzeOnce(raw, s, preset, ctx) {
     const [dist, vmax] = hasGround ? trackDistance(ts, sm) : [0, 0];
     idFeat.set(it.id, { id: it.id, n: it.obs.length, t0: ts[0], t1: ts[ts.length - 1], dur: ts[ts.length - 1] - ts[0], mx, my, ext: percentile(rad, 90), dist, vmax,
       ts, sm, tor: colMed(it.obs.filter((o) => o.tor).map((o) => o.tor)), leg: colMed(it.obs.filter((o) => o.leg).map((o) => o.leg)), col6: colour6(it.obs),
-      conf: median(it.obs.map((o) => o.conf)) });
+      conf: median(it.obs.map((o) => o.conf)), rescued: it.tracks.some((tid) => rescued.has(tid)) });
   }
 
   // 6) rol op grond van de positie in meters: stilstaand, ver weg van de groep
@@ -308,7 +312,7 @@ function analyzeOnce(raw, s, preset, ctx) {
   for (const f of idFeat.values()) {
     let r = 'speler', why = '';
     if (f.n < minFrames) { r = 'ruis'; why = 'te kort'; }
-    else if (f.dur >= 6 && f.ext < (hasGround ? 1.0 : 0.6) && f.dist / Math.max(f.dur, 1) < 0.5) { r = 'statisch'; why = 'beweegt nauwelijks'; }
+    else if (!f.rescued && f.dur >= 6 && f.ext < (hasGround ? 1.0 : 0.6) && f.dist / Math.max(f.dur, 1) < 0.5) { r = 'statisch'; why = 'beweegt nauwelijks'; }
     else if (hasGround && Math.hypot(f.mx - cen[0], f.my - cen[1]) > 14) { r = 'buiten'; why = 'ver van de rest van de spelers'; }
     idRole.set(f.id, { role: r, why });
   }
@@ -320,15 +324,29 @@ function analyzeOnce(raw, s, preset, ctx) {
   let ct = colourNow();
   let net = null, courtFrame = null;
   const netTrace = [];
+  let netCmp = null;
   if (hasGround && !cal0.H) {
     const fitNow = () => {
       let P = playersNow().filter((f) => f.n >= Math.max(minFrames, 6));
       // losse uitschieters (ver van alle anderen) buiten de netfit houden: publiek, een voorbijganger, een verdwaalde detectie
       P = P.filter((f) => P.filter((g) => g !== f && Math.hypot(g.mx - f.mx, g.my - f.my) < 7).length >= 2 || P.length < 5);
-      const colourUsable = ct.sepRatio >= 2.2;
-      const groups = P.map((f) => ({ id: f.id, w: Math.sqrt(f.n), pos: f.sm.map((p) => [p[0], -p[1]]), team: colourUsable ? ct.teams.get(f.id) : -1 }));
+      const colourUsable = ct.usable;                                   // twee echt verschillende kleurgroepen (niet zwart-op-zwart)
+      const mk = (withColour) => P.map((f) => ({ id: f.id, w: Math.sqrt(f.n), pos: f.sm.map((p) => [p[0], -p[1]]), ts: f.ts, team: withColour ? ct.teams.get(f.id) : -1 }));
       netTrace.length = 0;
-      return { P, fit: groups.length >= 3 ? fitNetObs(groups, { useColor: colourUsable, trace: netTrace }) : null };
+      // Eerst alleen de plek van de spelers. Kleur mag de netlijn alleen verfijnen als de lijn er geometrisch even goed van blijft en de
+      // kleuren er echt bij passen; anders (bv. twee rode spelers in een verder zwart veld) bepaalt de plek.
+      let fit = P.length >= 3 ? fitNetObs(mk(false), { useColor: false, trace: netTrace }) : null;
+      const cmp = { geo: fit ? { phi: r1(fit.phi / DEG), off: r1(fit.offset), score: r2(fit.score), bal: r2(fit.balance), strad: r2(fit.straddle) } : null, colour: null, took: 'geo' };
+      if (colourUsable && P.length >= 3) {
+        const fc = fitNetObs(mk(true), { useColor: true });
+        if (fc) {
+          const geo = fc.score - 0.8 * (fc.agree - 0.5);
+          cmp.colour = { phi: r1(fc.phi / DEG), off: r1(fc.offset), score: r2(fc.score), geoScore: r2(geo), bal: r2(fc.balance), strad: r2(fc.straddle), agree: r2(fc.agree) };
+          if (!fit || (fc.agree >= 0.85 && fc.straddle <= fit.straddle + 0.03 && geo >= fit.score - 0.2)) { fit = fc; cmp.took = 'colour'; }
+        }
+      }
+      netCmp = cmp;
+      return { P, fit };
     };
     const frameOf = (fit, P) => {
       // kaartcoördinaten M = (X, −Z); φ is gemeten in (X, Z): u_M = (cos φ, −sin φ); a = u_M · M = X cos φ + Z sin φ
@@ -349,7 +367,7 @@ function analyzeOnce(raw, s, preset, ctx) {
       const toCourt = (p) => { const d = [p[0] - courtFrame.mu[0], p[1] - courtFrame.mu[1]]; return [COURT_L / 2 + d[0] * courtFrame.u[0] + d[1] * courtFrame.u[1], COURT_W / 2 + d[0] * courtFrame.v[0] + d[1] * courtFrame.v[1]]; };
       let changed = 0;
       if (s.filterOutsideCourt) for (const f of playersNow()) {
-        const inside = f.sm.filter((p) => insideCourt(toCourt(p), margin)).length;
+        const inside = f.sm.filter((p) => insideCourt(toCourt(p), f.rescued ? Math.min(margin, 0.4) : margin)).length;
         if (inside < 0.35 * f.sm.length) { idRole.set(f.id, { role: 'buiten', why: 'staat buiten het veld' }); changed++; }
       }
       if (changed) {
@@ -404,9 +422,22 @@ function analyzeOnce(raw, s, preset, ctx) {
     const w = [...g.warnings];
     if (sp.length && (sp.length < 6 || sp.length > 24)) w.push(`Spreiding van de spelers (${sp.length.toFixed(0)} m lang) past niet goed bij een veld van 18 m: de schaal kan afwijken.`);
     if (sp.width && (sp.width < 2.5 || sp.width > 14)) w.push(`Spreiding van de spelers (${sp.width.toFixed(0)} m breed) past niet goed bij een veld van 9 m.`);
-    const colourBacked = !!net && net.useColor && net.agree >= 0.85 && ct.sepRatio >= 2.0;       // de shirtkleuren bevestigen de splitsing
+    // de shirtkleuren bevestigen de splitsing: duidelijke teamkleuren die bij de netkant passen, of zwakke kleurverschillen die (bij genoeg
+    // spelers) bijna precies samenvallen met de netkant — willekeurige tinten van zwart doen dat zelden, dus dat is een echte aanwijzing
+    let weakAgree = 0, weakN = 0;
+    if (net && ct.weak) {
+      const items = playersNow().filter((f) => f.n >= minFrames).map((f) => {
+        const a = median(f.sm.map((p) => p[0] * Math.cos(net.phi) - p[1] * Math.sin(net.phi)));
+        return { id: f.id, side: a < net.offset ? 0 : 1, w: Math.sqrt(f.n) };
+      });
+      ({ agree: weakAgree, n: weakN } = labelAgreement(ct.weak.teams, items));
+    }
+    const weakBacked = weakN >= 8 && weakAgree >= 0.92;
+    const strongBacked = !!net && net.useColor && net.agree >= 0.85 && ct.usable;
+    const colourBacked = !!net && (strongBacked || weakBacked);
+    const colAgree = Math.max(strongBacked ? net.agree : 0, weakBacked ? weakAgree : 0);
     netConf = !net ? 'geen'
-      : (net.straddle <= 0.03 && net.gap >= 1.5 && net.balance >= 0.3) || (colourBacked && net.agree >= 0.92 && net.straddle <= 0.04 && net.balance >= 0.3) ? 'hoog'
+      : (net.straddle <= 0.03 && net.gap >= 1.5 && net.balance >= 0.3) || (colourBacked && colAgree >= 0.92 && net.straddle <= 0.04 && net.balance >= 0.3) ? 'hoog'
         : (net.straddle <= 0.08 && net.gap >= 0.8 && net.balance >= 0.25) || (colourBacked && net.straddle <= 0.08 && net.balance >= 0.25) ? 'middel' : 'laag';
     if (!net) w.push('Het net kon niet uit de posities van de spelers worden afgeleid: de veldrichting is een gok. Draai of spiegel het veld in het tabblad Betrouwbaarheid.');
     else if (netConf === 'laag') w.push('Het net is onzeker: de twee teams staan niet duidelijk aan weerszijden. Controleer het veld en draai of spiegel indien nodig.');
@@ -423,6 +454,18 @@ function analyzeOnce(raw, s, preset, ctx) {
   } else if (hasGround && !courtFrame) {
     warnings.push('Het veld kon niet worden georiënteerd (te weinig spelers om het net te vinden).');
   }
+  if (ctx.pass !== 2 && (courtFrame || cal0?.H)) {
+    // Onthoud voor de tweede ronde aan welke kant van het net elke track staat, en of een identiteit uit stukken aan beide kanten bestaat
+    const netDist = cal0?.H ? (p) => p[0] - COURT_L / 2
+      : (p) => (p[0] - courtFrame.mu[0]) * courtFrame.u[0] + (p[1] - courtFrame.mu[1]) * courtFrame.u[1];
+    const byTid = new Map();
+    for (const it of ident.values()) for (const o of it.obs) { if (!byTid.has(o.tid)) byTid.set(o.tid, []); byTid.get(o.tid).push(netDist(o.pos)); }
+    ctx.trackA = new Map([...byTid].map(([tid, a]) => [tid, median(a)]));
+    ctx.netConf1 = netConf;
+    const members = new Map();
+    for (const it of ident.values()) members.set(it.id, it.tracks.map((tid) => ({ tid, a: ctx.trackA.get(tid), n: byTid.get(tid).length })));
+    ctx.crossNet = splitAcrossNet(members, { margin: SPLIT_MARGIN[netConf] || SPLIT_MARGIN.laag }).size > 0;
+  }
   let calUse = null;
   if (cal) {
     const adj = isIdentityAdjust(s.courtAdjust) ? null : adjustMatrix(s.courtAdjust);
@@ -432,29 +475,33 @@ function analyzeOnce(raw, s, preset, ctx) {
     if (adj) warnings.push('Veldpositie handmatig gecorrigeerd (draaien/spiegelen/verschuiven).');
   } else warnings.push('Geen veldkalibratie: er zijn geen veldposities en geen filtering van publiek/bank mogelijk.');
 
-  // 9) uiteindelijke spelersset en teams: kant van het net (teams wisselen nooit van speelhelft); kleur als het net onzeker is
+  // 9) uiteindelijke spelersset en teams. Een team is een helft van het veld: de kant van het net is de hoofdaanwijzing (teams wisselen
+  //    nooit van speelhelft), de shirtkleur telt mee als die echt twee groepen vormt én bij die kanten past. Zo staat blauw altijd links
+  //    en oranje rechts van de netlijn op de kaart, en kunnen twee bijna gelijke (zwarte) shirts nooit als twee teams gelden.
   const keepIds = new Set(playersNow().filter((f) => f.n >= minFrames).map((f) => f.id));
   ct = colorTeams([...keepIds].map((id) => ({ id, tor: idFeat.get(id).tor, w: Math.sqrt(idFeat.get(id).n) })), shirtRef);
-  const colourOk = ct.sepRatio >= 1.6;
-  const teams = new Map(), teamConf = new Map();
   const cH0 = calUse ? calUse.H : null;
-  const netOk = !!cH0 && netConf && netConf !== 'laag' && netConf !== 'geen';
-  const sideOf = new Map();
-  if (cH0) for (const id of keepIds) {
-    const xs = ident.get(id).obs.map((o) => applyH(cH0, o.footR[0], o.footR[1])).filter((c) => c && Number.isFinite(c[0])).map((c) => c[0]);
-    if (xs.length) sideOf.set(id, median(xs));
-  }
+  const NET_SIGMA = { hoog: 0.9, middel: 1.4, laag: 2.2, geen: 3.0 };
+  const idX = [];
   for (const id of keepIds) {
-    if (netOk && sideOf.has(id)) {
-      const x = sideOf.get(id);
-      teams.set(id, x < COURT_L / 2 ? 0 : 1);
-      teamConf.set(id, Math.min(1, Math.abs(x - COURT_L / 2) / 3));
-    } else if (colourOk) { teams.set(id, ct.teams.get(id)); teamConf.set(id, ct.conf.get(id) || 0); }
-    else if (sideOf.has(id)) { const x = sideOf.get(id); teams.set(id, x < COURT_L / 2 ? 0 : 1); teamConf.set(id, Math.min(0.5, Math.abs(x - COURT_L / 2) / 6)); }
-    else { teams.set(id, -1); teamConf.set(id, 0); }
+    let x = null;
+    if (cH0) {
+      const xs = ident.get(id).obs.map((o) => (calUse.aff && o.sm ? applyH(calUse.aff, o.sm[0], o.sm[1]) : applyH(cH0, o.footR[0], o.footR[1])))
+        .filter((c) => c && Number.isFinite(c[0])).map((c) => c[0]);
+      if (xs.length) x = median(xs);
+    }
+    idX.push({ id, x, w: Math.sqrt(idFeat.get(id).n) });
   }
-  if (!netOk && !colourOk && keepIds.size > 3) warnings.push('Teamindeling onzeker: het net is niet zeker gevonden en de shirtkleuren lijken op elkaar.');
-  else if (!netOk && colourOk) warnings.push('Het net is onzeker: de teamindeling volgt de shirtkleur.');
+  const fused = fuseTeams(idX, ct, { netX: COURT_L / 2, netSigma: NET_SIGMA[netConf] || 2.2, haveNet: !!cH0 });
+  const teams = fused.teams, teamConf = fused.conf;
+  const teamInfo = { source: fused.source, colour_usable: ct.usable, colour_sep: r1(ct.sepAbs || 0), colour_agreement: r2(fused.colourAgree), flips: fused.flips };
+  if (fused.source === 'geen' && keepIds.size > 3) warnings.push('Teamindeling onzeker: er is geen veld gevonden en de shirtkleuren lijken op elkaar.');
+  else if (cH0 && (netConf === 'laag' || netConf === 'geen')) {
+    warnings.push(ct.usable && fused.trust > 0.3
+      ? 'Het net is onzeker: de teamindeling volgt de kant van de geschatte netlijn en de shirtkleur.'
+      : 'Het net is onzeker en de shirtkleuren zeggen weinig: de teamindeling volgt alleen aan welke kant van de geschatte netlijn iemand staat. Klopt dat niet, draai of spiegel dan het veld in het tabblad Betrouwbaarheid.');
+  }
+  if (ct.usable && cH0 && fused.colourAgree > 0 && fused.colourAgree < 0.7) warnings.push('De shirtkleuren passen niet bij de twee kanten van het net; de teamindeling volgt het net.');
 
   // 10) uitvoer per beeld
   const where = new Map();                 // identiteit → [{fi, o}]
@@ -567,6 +614,6 @@ function analyzeOnce(raw, s, preset, ctx) {
     calibration: calUse ? { source: calUse.source, H: calUse.H, H0: calUse.H0, adjusted: calUse.adjusted, diag: calUse.diag || {}, warnings: calUse.source === 'auto' ? (calUse.diag?.warnings || []) : (calUse.warnings || []) } : null,
     tracks: tracksOut, others, frames: framesOut, stats, warnings,
     team_colors: s.teamColors, team_names: s.teamNames, crop, has_camera_track: hasCamAny,
-    _debug: { ...dbg, idRole: [...idRole.entries()], net, teamsSep: ct.sepRatio, netTrace, idPos: [...idFeat.values()].map((f) => ({ id: f.id, n: f.n, role: idRole.get(f.id).role, tor: f.tor, pos: f.sm.filter((_, i) => i % 3 === 0).map((p) => [Math.round(p[0] * 100) / 100, Math.round(-p[1] * 100) / 100]) })), courtFrame },
+    _debug: { ...dbg, idRole: [...idRole.entries()], net, teamsSep: ct.sepRatio, teamInfo, netTrace, netCmp, splits: [...splitMap], crossNet: !!ctx.crossNet, netConf1: ctx.netConf1, trackA: ctx.trackA ? [...ctx.trackA].map(([k, v]) => [k, Math.round(v * 100) / 100]) : null, idPos: [...idFeat.values()].map((f) => ({ id: f.id, n: f.n, role: idRole.get(f.id).role, tor: f.tor, pos: f.sm.filter((_, i) => i % 3 === 0).map((p) => [Math.round(p[0] * 100) / 100, Math.round(-p[1] * 100) / 100]) })), courtFrame },
   };
 }

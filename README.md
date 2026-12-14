@@ -50,7 +50,7 @@ Voor een aangepaste voorbeeldanalyse: `node tools/make_sample.mjs pad/naar/raw.j
 ```
 video → beelden op 5–10 per seconde (zoomt in op het speelveld als de spelers klein zijn) → YOLO11n (ONNX Runtime Web, WASM)
       → volgen (ByteTrack + kleur + plek) → camerastabilisatie → wie is speler? (publiek, scheids, voorwerp eruit)
-      → veldschatting + net → kant van het net → teams (shirtkleur) → bovenaanzicht + statistiek
+      → veldschatting + net → kant van het net (+ shirtkleur als die echt twee groepen vormt) → teams → bovenaanzicht + statistiek
       → houding per speler (RTMPose-t) → 3D-figuren + herkende bewegingen (smash, blok, service, set)
 ```
 
@@ -62,6 +62,13 @@ video → beelden op 5–10 per seconde (zoomt in op het speelveld als de speler
   aangenomen lichaamslengte 1,78 m en een gezichtsveld van 70°). Daarmee komen de voetpunten op de vloer; het net wordt geschat uit
   de plek waar de twee teams elkaar scheiden, en spelers worden aan de kant van het net gezet waar hun voeten staan (dus nooit een
   speler van de overkant op jouw helft). De app zegt eerlijk hoe zeker de schatting is (hoog / middel / laag) en waarom.
+* **Teams:** een team is een helft van het veld, en teams wisselen niet van helft. Daarom is de **kant van het (geschatte) net** de
+  hoofdaanwijzing; blauw is altijd de helft met x < 9 m (links in een beeld van opzij, de dichtstbijzijnde helft in een beeld van achter
+  het veld) en oranje de andere helft, dus blauw en oranje staan op de kaart nooit door elkaar. De **shirtkleur** telt alleen mee als
+  die echt twee groepen vormt (duidelijk verschil, bij elk team minstens twee spelers, een kloof ertussen) én bij de kanten van het net
+  past; zwart-op-zwart of een andere tint van dezelfde kleur is dus geen teamindeling. Kleur kan alleen vlak bij de netlijn de
+  doorslag geven, waar de netschatting zelf onzeker is. Een nummer dat uit stukken aan weerszijden van het net bestaat (twee mensen die aan
+  elkaar geplakt zijn) wordt gesplitst. Is het net onzeker, dan staat dat in de meldingen op het tabblad *Betrouwbaarheid*.
 * **Afstand en snelheid:** posities worden afgevlakt en in stappen van minstens een halve seconde opgeteld; onmogelijke sprongen
   knippen een spoor door. Dat voorkomt dat meetruis de afstand opblaast.
 * **Camera beweegt?** Een kleine pan of trilling wordt gevolgd en uit de posities gehaald. Zoomen of een grote beweging niet.
@@ -128,7 +135,12 @@ Verschil met de browser-versie: de teamrichting-aanwijzing om het veld te draaie
 * Kleine, verre of snel bewegende spelers (vaag door beweging) worden vaker gemist, en spelers die dicht op elkaar staan of elkaar
   afdekken kunnen een nummer wisselen. Het aantal uitgedeelde nummers is dus groter dan het aantal spelers.
 * Wie lang vrijwel stilstaat (bijvoorbeeld een speler die wacht bij het net) kan ten onrechte als publiek of bank worden aangemerkt;
-  andersom kan iemand langs de lijn soms als speler meetellen. Wat de AI wegliet staat in grijs in de video.
+  andersom kan iemand langs de lijn soms als speler meetellen. Stilstaanden die tussen de bewegende spelers op dezelfde vloer staan
+  (en rechtop, op spelershoogte) haalt de app terug als speler, maar alleen als er niet meer dan ongeveer acht spelers tegelijk zijn
+  (bij een volle groep is een scheidsrechter bij het net een groter risico). Wat de AI wegliet staat in grijs in de video.
+* **Teams zijn zo zeker als het net.** Staan alle spelers in één rij (bijvoorbeeld allemaal bij het net, of is het net niet in beeld)
+  en dragen ze dezelfde kleur, dan kan de app het net alleen *schatten*. De teamindeling volgt dan die schatting en de melding zegt
+  dat het onzeker is. Klopt het niet, gebruik dan op *Betrouwbaarheid* draai/spiegel of *Teams omwisselen*.
 * De houding van een speler is maar zo goed als het beeld: bij kleine spelers (minder dan zo'n 60 pixels hoog) of veel beweging
   klopt de stand van armen en benen minder, en dan is de herkenning van smash, blok, service en set ook minder zeker.
   Dit zijn aanwijzingen met een percentage, geen uitspraak. Opvangen (dig), pass, aanval *zonder* sprong en een lange bal

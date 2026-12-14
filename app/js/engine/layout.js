@@ -78,11 +78,25 @@ export function fitNet(pts, { minEach = 2, phiStepDeg = 5 } = {}) {
  * dat aan beide kanten van de lijn komt), weinig waarnemingen vlak bij de lijn en een brede lege strook ertussen.
  * Return {phi, offset, score, gap, ratio, balance, straddle, nearFrac, margin, agree, lowTeam, useColor} of null.
  */
-export function fitNetObs(groups, { phiStepDeg = 3, minBalance = 0.25, bandM = 0.75, useColor = false, minPoints = 40, trace = null } = {}) {
+export function fitNetObs(groups, { phiStepDeg = 3, minBalance = 0.25, bandM = 0.75, useColor = false, minPoints = 40, trace = null, binS = 0.5, pfWeight = 0.6, balWeight = 0.25 } = {}) {
   const P = [], Gi = [], Wt = [], Tm = [];
   groups.forEach((g, gi) => g.pos.forEach((p) => { P.push(p); Gi.push(gi); Wt.push(g.w / g.pos.length); Tm.push(g.team === 0 || g.team === 1 ? g.team : -1); }));
   const N = P.length;
   if (N < minPoints || groups.length < 3) return null;
+  // tijdvakjes: op elk moment staan er aan beide kanten van het net evenveel spelers in beeld (twee teams van gelijke grootte), onafhankelijk
+  // van hoe vaak een nummer in stukken is geknipt. Alleen als de groepen tijdstempels hebben (g.ts, gelijk aan de lengte van g.pos).
+  let binOf = null, cT = null, nBin = 0;
+  if (pfWeight > 0 && groups.every((g) => g.ts && g.ts.length === g.pos.length)) {
+    const tAll = [];
+    groups.forEach((g) => g.ts.forEach((t) => tAll.push(t)));
+    const t0 = Math.min(...tAll);
+    binOf = new Int32Array(N);
+    let q = 0, mx = 0;
+    for (const g of groups) for (const t of g.ts) { const b = Math.floor((t - t0) / binS); binOf[q++] = b; if (b > mx) mx = b; }
+    nBin = mx + 1;
+    cT = new Int32Array(nBin);
+    for (let i = 0; i < N; i++) cT[binOf[i]]++;
+  }
   const nG = groups.map((g) => g.pos.length), wG = groups.map((g) => g.w);
   const totW = Wt.reduce((a, b) => a + b, 0), sumWG = wG.reduce((a, b) => a + b, 0);
   const colored = useColor && groups.filter((g) => g.team === 0).length >= 1 && groups.filter((g) => g.team === 1).length >= 1;
@@ -104,6 +118,8 @@ export function fitNetObs(groups, { phiStepDeg = 3, minBalance = 0.25, bandM = 0
     const low = new Float64Array(nG.length);
     let S = 0;                                         // som w_g · straf_g (alles hoog: l_g = 0 → straf 0)
     let cw = 0, cm = 0, hi = 0, lw = 0;
+    const cL = binOf ? new Int32Array(nBin) : null;
+    let sumMin = 0;                                    // som over de tijdvakjes van min(links, rechts)
     // colour: gewicht per team aan de lage kant
     let low0 = 0, low1 = 0, tot0 = 0, tot1 = 0;
     if (colored) for (let q = 0; q < N; q++) { if (Tm[q] === 0) tot0 += Wt[q]; else if (Tm[q] === 1) tot1 += Wt[q]; }
@@ -114,6 +130,7 @@ export function fitNetObs(groups, { phiStepDeg = 3, minBalance = 0.25, bandM = 0
       low[g] += 1;
       S += wG[g] * (penOf(low[g], nG[g]) - before);
       cw += Wt[i]; cm += Wt[i] * a[i];
+      if (cL) { const b = binOf[i]; const m0 = Math.min(cL[b], cT[b] - cL[b]); cL[b]++; sumMin += Math.min(cL[b], cT[b] - cL[b]) - m0; }
       if (Tm[i] === 0) low0 += Wt[i]; else if (Tm[i] === 1) low1 += Wt[i];
       const bal = Math.min(cw, totW - cw) / totW;
       if (bal < minBalance) continue;
@@ -133,7 +150,9 @@ export function fitNetObs(groups, { phiStepDeg = 3, minBalance = 0.25, bandM = 0
         const ok0 = tot0 ? low0 / tot0 : 0, ok1 = tot1 ? low1 / tot1 : 0;       // aandeel van team 0/1 aan de lage kant
         agree = Math.max((ok0 + (1 - ok1)) / 2, (ok1 + (1 - ok0)) / 2);
       }
-      const score = 0.6 * ratio + 0.4 * Math.min(gap / 2.5, 1) - 2.5 * st - 1.5 * nearFrac + (colored ? 0.8 * (agree - 0.5) * 2 * 0.5 : 0);
+      // twee teams zijn even groot: bij twijfel wint de evenwichtiger splitsing (zwak, het filter minBalance blijft de ondergrens)
+      const pfBal = cL ? sumMin / N : 0;
+      const score = 0.6 * ratio + 0.4 * Math.min(gap / 2.5, 1) - 2.5 * st - 1.5 * nearFrac + balWeight * (bal / 0.5) + pfWeight * (pfBal / 0.5) + (colored ? 0.8 * (agree - 0.5) * 2 * 0.5 : 0);
       if (!res || score > res.score) res = { score, k, gap, ratio, straddle: st, nearFrac, agree, offGap: [a[i], a[ord[k + 1]]], balance: bal, off, ord: null, a };
     }
     if (!res) return null;

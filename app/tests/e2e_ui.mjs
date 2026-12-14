@@ -135,6 +135,24 @@ if (has('analyze')) {
   await page.waitForTimeout(1000);
   console.log('  resultaat: titel', await text('#resTitle'), '| spelers in strook', await page.locator('#strip .pchip').count());
   await shot('23_eigen_resultaat');
+  if (process.env.E2E_DUMP_RAW) {                           // ruwe analyse (stap 1) uit de browseropslag halen om de volgende stap in Node na te rekenen
+    const dumped = await page.evaluate(() => new Promise((resolve) => {
+      const r = indexedDB.open('vb-library');
+      r.onsuccess = () => {
+        const db = r.result, out = { meta: null, raw: null };
+        const m = db.transaction('meta').objectStore('meta').getAll();
+        m.onsuccess = () => {
+          const last = (m.result || []).sort((a, b) => b.createdAt - a.createdAt)[0];
+          out.meta = last || null;
+          if (!last) return resolve(out);
+          const g = db.transaction('raw').objectStore('raw').get(last.id);
+          g.onsuccess = () => { out.raw = g.result || null; resolve(out); };
+        };
+      };
+      r.onerror = () => resolve({ meta: null, raw: null });
+    }));
+    if (dumped.raw) { fs.writeFileSync(path.join(out, 'raw.json'), dumped.raw); fs.writeFileSync(path.join(out, 'meta.json'), JSON.stringify(dumped.meta)); console.log('  ruwe analyse bewaard:', path.join(out, 'raw.json')); }
+  }
   await page.click('.tabbar button[data-tab="quality"]');
   await page.waitForTimeout(300);
   await shot('24_eigen_betrouwbaarheid');
